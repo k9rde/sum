@@ -243,4 +243,25 @@ class ExampleUnitTest {
         assertEquals(2, plan.graphSample!!.roots.size)
         assertEquals(2, plan.selectedHistory.size)
     }
+
+    @Test
+    fun localPhotoMathSolver_normalizationAndSolving() {
+        val norm = com.example.ai.PhotoMathSolver.normalizeOcrMath("٢٥ × ٤ − ١٠ = ?")
+        assertEquals("25 * 4 - 10", norm)
+
+        val arith = com.example.ai.PhotoMathSolver.solveLocalMath("٢٥ × ٤ + √(144)")
+        assertEquals("112", arith.finalAnswer)
+
+        val linear = com.example.ai.PhotoMathSolver.solveLocalMath("2x + 6 = 14")
+        assertEquals("x = 4", linear.finalAnswer)
+
+        val quad = com.example.ai.PhotoMathSolver.solveLocalMath("x² − 5x + 6 = 0")
+        assertTrue(quad.finalAnswer.contains("3") && quad.finalAnswer.contains("2"))
+
+        val deriv = com.example.ai.PhotoMathSolver.solveLocalMath("d/dx(x^3 + 2*x)")
+        assertTrue(deriv.finalAnswer.contains("3*x^2") && deriv.finalAnswer.contains("2"))
+
+        val candidates = com.example.ai.PhotoMathSolver.extractCandidateEquations("Page 5\nHello\nx^2 - 4 = 0\n2 + 3 =")
+        assertEquals("x^2 - 4 = 0", candidates.first())
+    }
 }

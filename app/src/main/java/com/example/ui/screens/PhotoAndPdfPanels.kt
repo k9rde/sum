@@ -63,9 +63,15 @@ fun PhotoSolvePanel(
 ) {
     val palette = LocalGlassPalette.current
     val context = LocalContext.current
-    val aiState by viewModel.photoMathState.collectAsState()
+    val scanState by viewModel.photoMathState.collectAsState()
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var userHint by remember { mutableStateOf("") }
+    var editableExpr by remember { mutableStateOf("") }
+
+    LaunchedEffect(scanState) {
+        if (scanState is PhotoMathUiState.Success) {
+            editableExpr = (scanState as PhotoMathUiState.Success).solution.expression
+        }
+    }
 
     // Zero-permission Photo Picker (Google Play Policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -83,7 +89,7 @@ fun PhotoSolvePanel(
                     MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
                 }
                 previewBitmap = bmp
-                viewModel.solveMathFromPhoto(bmp, userHint)
+                viewModel.solveMathFromPhoto(bmp)
             }
         }
     }
@@ -94,29 +100,21 @@ fun PhotoSolvePanel(
     ) { bmp ->
         if (bmp != null) {
             previewBitmap = bmp
-            viewModel.solveMathFromPhoto(bmp, userHint)
+            viewModel.solveMathFromPhoto(bmp)
         }
     }
 
     GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
         Text(
-            text = "حل المسائل بالصور والذكاء الاصطناعي (AI Scan)",
+            text = "مسح وحل المعادلات بالصور (أوفلاين 100%)",
             color = palette.primaryAccent,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
         Text(
-            text = "التقط صورة أو اختر لقطة لمعادلة رياضية ليتم قراءتها وحلها بالخطوات",
+            text = "يعمل محلياً على جهازك بالكامل عبر التعرف الضوئي بدون إنترنت أو أي API",
             color = TextSecondary,
             style = MaterialTheme.typography.bodySmall
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        GlassInputField(
-            value = userHint,
-            onValueChange = { userHint = it },
-            label = "توجيه اختياري (مثال: احسب المشتقة، أوجد الجذور...)",
-            modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -151,29 +149,58 @@ fun PhotoSolvePanel(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 170.dp)
+                    .heightIn(max = 160.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color.Black.copy(alpha = 0.35f))
                     .border(1.dp, palette.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
             )
             Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
-                onClick = { viewModel.solveMathFromPhoto(bmp, userHint) },
+                onClick = { viewModel.solveMathFromPhoto(bmp) },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, tint = palette.secondaryAccent, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("إعادة تحليل الصورة", color = palette.secondaryAccent, fontWeight = FontWeight.Bold)
+                Text("إعادة قراءة الصورة", color = palette.secondaryAccent, fontWeight = FontWeight.Bold)
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+        Text("الصيغة المقروءة / التعديل اليدوي:", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                GlassInputField(
+                    value = editableExpr,
+                    onValueChange = { editableExpr = it },
+                    label = "مثال: x^2 - 5x + 6 = 0 أو 25*4",
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("photo_editable_expr")
+                )
+            }
+            GlowingGradientButton(
+                text = "حل",
+                icon = Icons.Filled.AutoAwesome,
+                enabled = editableExpr.isNotBlank(),
+                modifier = Modifier.testTag("photo_solve_edit_button"),
+                onClick = {
+                    val lines = (scanState as? PhotoMathUiState.Success)?.solution?.detectedLines ?: emptyList()
+                    viewModel.solveManualScannedExpression(editableExpr, lines)
+                }
+            )
+        }
+
         Spacer(modifier = Modifier.height(12.dp))
-        when (val st = aiState) {
+        when (val st = scanState) {
             PhotoMathUiState.Idle -> {
                 Text(
-                    text = "بانتظار اختيار صورة المسألة...",
+                    text = "بانتظار اختيار صورة أو إدخال معادلة مباشرة للحساب الفوري أوفلاين.",
                     color = TextMuted,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -184,13 +211,7 @@ fun PhotoSolvePanel(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(22.dp), color = palette.primaryAccent, strokeWidth = 2.5.dp)
-                    Text("جاري قراءة المعادلة وتحليل الحل بالذكاء الاصطناعي...", color = palette.primaryAccent, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            is PhotoMathUiState.Streaming -> {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.secondaryAccent, strokeWidth = 2.dp)
-                    Text("جاري صياغة خطوات الحل...", color = palette.secondaryAccent, style = MaterialTheme.typography.labelMedium)
+                    Text("جاري قراءة المعادلة محلياً وحلها...", color = palette.primaryAccent, style = MaterialTheme.typography.bodyMedium)
                 }
             }
             is PhotoMathUiState.Error -> {
@@ -207,6 +228,40 @@ fun PhotoSolvePanel(
             }
             is PhotoMathUiState.Success -> {
                 val sol = st.solution
+                if (sol.detectedLines.size > 1) {
+                    Text("معادلات أخرى مكتشفة في الصورة:", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        sol.detectedLines.forEach { line ->
+                            val sel = line == sol.expression
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (sel) palette.primaryAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, if (sel) palette.primaryAccent else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier.clickable {
+                                    editableExpr = line
+                                    viewModel.solveManualScannedExpression(line, sol.detectedLines)
+                                }
+                            ) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = line,
+                                        color = if (sel) palette.primaryAccent else TextPrimary,
+                                        fontFamily = MonoFontFamily,
+                                        fontSize = 11.5.sp,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -393,7 +448,7 @@ fun PdfExportPanel(
             )
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
             PdfOptionToggleRow(
-                title = "حل المسألة بالذكاء الاصطناعي (AI)",
+                title = "حل المسألة الممسوحة بالصور (Scan)",
                 subtitle = aiSolution?.expression ?: "لا يوجد مسح ضوئي حالي",
                 checked = includeAi && aiSolution != null,
                 enabled = aiSolution != null,

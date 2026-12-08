@@ -36,7 +36,7 @@ enum class CalcMode(val casioIndex: Int, val code: String, val titleAr: String) 
     TABLE(10, "TABLE", "جدول القيم"),
     CONVERT(11, "CONV", "الثوابت والتحويل"),
     FINANCIAL(12, "FIN", "المالية والاستثمار"),
-    PHOTO_SOLVE(13, "SCAN", "حل بالصور AI"),
+    PHOTO_SOLVE(13, "SCAN", "مسح المعادلات"),
     GRAPH_3D(14, "3D", "رسم ثلاثي الأبعاد"),
     VECTORS(15, "VECTOR", "المتجهات 3D"),
     DIGITAL(16, "LOGIC", "رقمي وكارنوف"),
@@ -145,27 +145,38 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         clearModifiers()
     }
 
-    fun solveMathFromPhoto(bitmap: Bitmap, hint: String = "") {
+    fun solveMathFromPhoto(bitmap: Bitmap) {
         viewModelScope.launch {
             _photoMathState.value = PhotoMathUiState.Loading
             try {
-                val solution = PhotoMathSolver.solveFromImage(bitmap, hint) { partial ->
-                    _photoMathState.value = PhotoMathUiState.Streaming(partial)
-                }
+                val solution = PhotoMathSolver.scanAndSolveFromImage(
+                    bitmap = bitmap,
+                    angleUnit = angleUnit.value,
+                    decimalPlaces = decimalPlaces.value
+                )
                 _photoMathState.value = PhotoMathUiState.Success(solution)
-                prefs.addRecord(solution.expression, solution.finalAnswer, "حل بالصور AI")
-            } catch (e: TimeoutCancellationException) {
-                Log.e("CalculatorViewModel", "Photo math AI timed out", e)
-                _photoMathState.value = PhotoMathUiState.Error("انتهت مهلة تحليل الصورة. حاول مجدداً بصورة أوضح.")
+                prefs.addRecord(solution.expression, solution.finalAnswer, "مسح بالصور")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("CalculatorViewModel", "Photo math AI failed", e)
+                Log.e("CalculatorViewModel", "Local photo OCR math failed", e)
                 _photoMathState.value = PhotoMathUiState.Error(
-                    e.localizedMessage ?: "تعذر تحليل المسألة من الصورة."
+                    e.localizedMessage ?: "تعذر قراءة المعادلة من الصورة. جرّب صورة أوضح أو اكتبها يدوياً."
                 )
             }
         }
+    }
+
+    fun solveManualScannedExpression(rawExpr: String, existingLines: List<String> = emptyList()) {
+        if (rawExpr.isBlank()) return
+        val solution = PhotoMathSolver.solveLocalMath(
+            rawInput = rawExpr,
+            angleUnit = angleUnit.value,
+            decimalPlaces = decimalPlaces.value,
+            detectedLines = existingLines
+        )
+        _photoMathState.value = PhotoMathUiState.Success(solution)
+        prefs.addRecord(solution.expression, solution.finalAnswer, "مسح بالصور")
     }
 
     fun selectTab(tab: String) {

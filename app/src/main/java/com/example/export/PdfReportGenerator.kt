@@ -411,7 +411,7 @@ object PdfReportGenerator {
                 ensureSpace(min(totalH + 12f, PAGE_HEIGHT - MARGIN_TOP - MARGIN_BOTTOM))
                 val c = canvas!!
                 drawCardFrame(c, cursorY, totalH, colors)
-                drawSectionLabel(c, "حل المسألة بالذكاء الاصطناعي (AI Scan)", colors.accentSecondary, cursorY + 10f)
+                drawSectionLabel(c, "حل المسألة الممسوحة بالصور (Scan)", colors.accentSecondary, cursorY + 10f)
 
                 var innerY = cursorY + 30f
                 c.save()
