@@ -1,0 +1,190 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class CalculatorPreferences(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("calculator_prefs", Context.MODE_PRIVATE)
+    private val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+
+    private val _glassOpacity = MutableStateFlow(prefs.getFloat("glass_opacity", 0.14f))
+    val glassOpacity: StateFlow<Float> = _glassOpacity.asStateFlow()
+
+    private val _angleUnit = MutableStateFlow(prefs.getString("angle_unit", "DEG") ?: "DEG")
+    val angleUnit: StateFlow<String> = _angleUnit.asStateFlow()
+
+    private val _decimalPlaces = MutableStateFlow(prefs.getInt("decimal_places", 6))
+    val decimalPlaces: StateFlow<Int> = _decimalPlaces.asStateFlow()
+
+    private val _hapticEnabled = MutableStateFlow(prefs.getBoolean("haptic_enabled", true))
+    val hapticEnabled: StateFlow<Boolean> = _hapticEnabled.asStateFlow()
+
+    private val _history = MutableStateFlow<List<CalculationRecord>>(loadHistory())
+    val history: StateFlow<List<CalculationRecord>> = _history.asStateFlow()
+
+    fun setGlassOpacity(opacity: Float) {
+        val clamped = opacity.coerceIn(0.05f, 0.50f)
+        prefs.edit().putFloat("glass_opacity", clamped).apply()
+        _glassOpacity.value = clamped
+    }
+
+    fun setAngleUnit(unit: String) {
+        prefs.edit().putString("angle_unit", unit).apply()
+        _angleUnit.value = unit
+    }
+
+    fun setDecimalPlaces(places: Int) {
+        val clamped = places.coerceIn(2, 12)
+        prefs.edit().putInt("decimal_places", clamped).apply()
+        _decimalPlaces.value = clamped
+    }
+
+    fun setHapticEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("haptic_enabled", enabled).apply()
+        _hapticEnabled.value = enabled
+    }
+
+    fun addRecord(expression: String, result: String, mode: String) {
+        val list = _history.value.toMutableList()
+        list.add(0, CalculationRecord(expression = expression, result = result, mode = mode))
+        if (list.size > 150) list.removeAt(list.lastIndex)
+        saveHistory(list)
+    }
+
+    fun deleteRecord(id: String) {
+        saveHistory(_history.value.filter { it.id != id })
+    }
+
+    fun clearHistory() {
+        saveHistory(emptyList())
+    }
+
+    fun resetAll() {
+        clearHistory()
+        setGlassOpacity(0.14f)
+        setAngleUnit("DEG")
+        setDecimalPlaces(6)
+        setHapticEnabled(true)
+    }
+
+    fun importHistory(content: String): Int {
+        val trimmed = content.trim()
+        if (trimmed.startsWith("[")) {
+            return importJson(trimmed)
+        }
+        return importCsv(trimmed)
+    }
+
+    private fun importJson(json: String): Int {
+        return try {
+            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
+            val adapter = moshi.adapter<List<CalculationRecord>>(type)
+            val imported = adapter.fromJson(json) ?: return 0
+            val merged = (imported + _history.value).distinctBy { "${it.expression}|${it.result}|${it.timestamp}" }.take(150)
+            saveHistory(merged)
+            imported.size
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun importCsv(csv: String): Int {
+        return try {
+            val lines = csv.lines().filter { it.isNotBlank() }
+            if (lines.isEmpty()) return 0
+            val startIdx = if (lines.first().startsWith("ID,", ignoreCase = true)) 1 else 0
+            val imported = mutableListOf<CalculationRecord>()
+            for (i in startIdx until lines.size) {
+                val cols = parseCsvLine(lines[i])
+                if (cols.size >= 4) {
+                    imported.add(
+                        CalculationRecord(
+                            id = cols[0].ifBlank { java.util.UUID.randomUUID().toString() },
+                            expression = cols[1],
+                            result = cols[2],
+                            mode = cols[3],
+                            timestamp = cols.getOrNull(4)?.toLongOrNull() ?: System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+            if (imported.isEmpty()) return 0
+            val merged = (imported + _history.value).distinctBy { "${it.expression}|${it.result}|${it.timestamp}" }.take(150)
+            saveHistory(merged)
+            imported.size
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val result = mutableListOf<String>()
+        val sb = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (c == '"') {
+                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                    sb.append('"')
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if (c == ',' && !inQuotes) {
+                result.add(sb.toString())
+                sb.clear()
+            } else {
+                sb.append(c)
+            }
+            i++
+        }
+        result.add(sb.toString())
+        return result
+    }
+
+    fun exportHistoryJson(): String {
+        return try {
+            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
+            val adapter = moshi.adapter<List<CalculationRecord>>(type)
+            adapter.toJson(_history.value)
+        } catch (_: Exception) {
+            "[]"
+        }
+    }
+
+    fun exportHistoryCsv(): String {
+        val sb = StringBuilder("ID,Expression,Result,Mode,Timestamp\n")
+        for (item in _history.value) {
+            sb.append("\"${item.id}\",\"${item.expression.replace("\"", "\"\"")}\",\"${item.result.replace("\"", "\"\"")}\",\"${item.mode}\",${item.timestamp}\n")
+        }
+        return sb.toString()
+    }
+
+    private fun loadHistory(): List<CalculationRecord> {
+        val json = prefs.getString("history_json", null) ?: return emptyList()
+        return try {
+            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
+            val adapter = moshi.adapter<List<CalculationRecord>>(type)
+            adapter.fromJson(json) ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveHistory(list: List<CalculationRecord>) {
+        try {
+            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
+            val adapter = moshi.adapter<List<CalculationRecord>>(type)
+            prefs.edit().putString("history_json", adapter.toJson(list)).apply()
+            _history.value = list
+        } catch (_: Exception) {
+        }
+    }
+}

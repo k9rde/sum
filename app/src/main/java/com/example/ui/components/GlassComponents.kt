@@ -1,0 +1,1060 @@
+package com.example.ui.components
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.BuildConfig
+import com.example.R
+import com.example.ui.theme.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+@Composable
+fun LiquidGlassBackground(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawBehind {
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(DarkCanvasStart, DarkCanvasMid, DarkCanvasEnd),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height)
+                    )
+                )
+                // Ambient Cyan Lighting (Top-Right)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x3D38BDF8), Color(0x0D38BDF8), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.12f),
+                        radius = size.width * 0.68f
+                    ),
+                    center = Offset(size.width * 0.88f, size.height * 0.12f),
+                    radius = size.width * 0.68f
+                )
+                // Ambient Teal Lighting (Bottom-Left)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0x362DD4BF), Color(0x0A2DD4BF), Color.Transparent),
+                        center = Offset(size.width * 0.12f, size.height * 0.82f),
+                        radius = size.width * 0.72f
+                    ),
+                    center = Offset(size.width * 0.12f, size.height * 0.82f),
+                    radius = size.width * 0.72f
+                )
+            },
+        content = content
+    )
+}
+
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    opacity: Float = 0.14f,
+    cornerRadius: Dp = 24.dp,
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    borderHighlight: Color = CyanAccent,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val clampedOpacity = opacity.coerceIn(0.04f, 0.55f)
+    val surfaceBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = clampedOpacity * 1.15f),
+            GlassBaseDark.copy(alpha = (0.50f + clampedOpacity * 0.65f).coerceAtMost(0.92f))
+        ),
+        start = Offset.Zero,
+        end = Offset(600f, 800f)
+    )
+    val borderBrush = Brush.linearGradient(
+        colors = listOf(
+            Color.White.copy(alpha = (0.30f + clampedOpacity * 0.42f).coerceAtMost(0.68f)),
+            borderHighlight.copy(alpha = 0.34f),
+            Color.White.copy(alpha = 0.08f)
+        ),
+        start = Offset.Zero,
+        end = Offset(500f, 700f)
+    )
+
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(surfaceBrush)
+            .border(width = 1.dp, brush = borderBrush, shape = shape)
+            .padding(contentPadding),
+        content = content
+    )
+}
+
+@Composable
+fun GlassKeySurface(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    opacity: Float = 0.14f,
+    cornerRadius: Dp = 18.dp,
+    tint: Color = Color.Transparent,
+    isAccent: Boolean = false,
+    borderColor: Color? = null,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.93f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessHigh, dampingRatio = 0.65f),
+        label = "key_scale"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+    val bgBrush = if (isAccent) {
+        Brush.linearGradient(listOf(CyanAccent, TealAccent))
+    } else {
+        val baseAlpha = (opacity * 0.9f).coerceIn(0.06f, 0.48f)
+        Brush.verticalGradient(
+            listOf(
+                if (tint != Color.Transparent) tint.copy(alpha = (baseAlpha + 0.16f).coerceAtMost(0.58f))
+                else Color.White.copy(alpha = baseAlpha + 0.05f),
+                if (tint != Color.Transparent) tint.copy(alpha = baseAlpha)
+                else KeyNumBg.copy(alpha = 0.78f)
+            )
+        )
+    }
+    val strokeColor = when {
+        isAccent -> Color.White.copy(alpha = 0.5f)
+        borderColor != null -> borderColor
+        else -> Color.White.copy(alpha = 0.20f)
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (isAccent) Modifier.shadow(14.dp, shape, ambientColor = CyanAccent, spotColor = TealAccent)
+                else Modifier
+            )
+            .clip(shape)
+            .background(bgBrush)
+            .border(1.dp, strokeColor, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(color = if (isAccent) DarkCanvasStart else CyanAccent),
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center,
+        content = content
+    )
+}
+
+@Composable
+fun GlowingIconCircle(
+    icon: ImageVector,
+    contentDescription: String?,
+    color: Color = CyanAccent,
+    size: Dp = 46.dp,
+    iconSize: Dp = 24.dp
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF102A43), Color(0xFF091B2C))
+                )
+            )
+            .border(1.5.dp, color, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+@Composable
+fun LiquidGlassSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    steps: Int = 0,
+    modifier: Modifier = Modifier
+) {
+    val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+    var trackWidthPx by remember { mutableFloatStateOf(1f) }
+    val density = LocalDensity.current
+
+    fun snapAndEmit(rawFraction: Float) {
+        val clamped = rawFraction.coerceIn(0f, 1f)
+        val snapped = if (steps > 0) {
+            val totalSteps = steps + 1
+            (clamped * totalSteps).roundToInt().toFloat() / totalSteps.toFloat()
+        } else {
+            clamped
+        }
+        val mapped = valueRange.start + snapped * (valueRange.endInclusive - valueRange.start)
+        onValueChange(mapped)
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(valueRange, steps) {
+                    detectTapGestures { offset ->
+                        snapAndEmit(offset.x / trackWidthPx)
+                    }
+                }
+                .pointerInput(valueRange, steps) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        snapAndEmit(change.position.x / trackWidthPx)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Track background
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            )
+            // Glowing active Cyan-Teal track
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction.coerceAtLeast(0.02f))
+                    .height(8.dp)
+                    .shadow(8.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(CyanAccent, TealAccent)))
+            )
+            // Translucent Glass Thumb
+            val thumbSize = 26.dp
+            val thumbOffsetDp = with(density) {
+                ((trackWidthPx - thumbSize.toPx()) * fraction).coerceAtLeast(0f).toDp()
+            }
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffsetDp)
+                    .size(thumbSize)
+                    .shadow(12.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.52f), CyanAccent.copy(alpha = 0.38f))
+                        )
+                    )
+                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun LiquidGlassSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val thumbOffset by animateDpAsState(
+        targetValue = if (checked) 24.dp else 3.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.7f),
+        label = "switch_thumb"
+    )
+    val trackBrush = if (checked) {
+        Brush.horizontalGradient(listOf(CyanAccent, TealAccent))
+    } else {
+        Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.08f)))
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(
+            modifier = modifier
+                .size(width = 54.dp, height = 30.dp)
+                .then(
+                    if (checked) Modifier.shadow(10.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    else Modifier
+                )
+                .clip(CircleShape)
+                .background(trackBrush)
+                .border(
+                    1.dp,
+                    if (checked) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.2f),
+                    CircleShape
+                )
+                .clickable { onCheckedChange(!checked) },
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(24.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.92f), Color.White.copy(alpha = 0.55f))
+                        )
+                    )
+                    .border(1.dp, Color.White, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
+fun GlowingGradientButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) 0.96f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.7f),
+        label = "cta_scale"
+    )
+    val shape = RoundedCornerShape(22.dp)
+    val brush = if (enabled) {
+        Brush.horizontalGradient(listOf(CyanAccent, TealAccent))
+    } else {
+        Brush.horizontalGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
+    }
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(
+                if (enabled) Modifier.shadow(16.dp, shape, ambientColor = CyanAccent, spotColor = TealAccent)
+                else Modifier
+            )
+            .clip(shape)
+            .background(brush)
+            .border(1.dp, Color.White.copy(alpha = 0.45f), shape)
+            .clickable(
+                enabled = enabled,
+                interactionSource = interactionSource,
+                indication = ripple(color = DarkCanvasStart),
+                onClick = onClick
+            )
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) DarkCanvasStart else TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                color = if (enabled) DarkCanvasStart else TextSecondary,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun DeveloperContactCard(glassOpacity: Float) {
+    val context = LocalContext.current
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        opacity = glassOpacity,
+        cornerRadius = 24.dp,
+        borderHighlight = CyanAccent
+    ) {
+        Text(
+            text = "للتواصل مع المطور",
+            color = CyanAccent,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Start
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Left: WhatsApp (green glow), Right: Instagram (pink glow)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Left: WhatsApp rounded-square glass button with green glow
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .shadow(14.dp, RoundedCornerShape(20.dp), ambientColor = WhatsAppGreen, spotColor = WhatsAppGreen)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xFF0A2218))
+                        .border(1.5.dp, WhatsAppGreen, RoundedCornerShape(20.dp))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/9647746088000"))
+                                )
+                            }
+                        }
+                        .testTag("contact_whatsapp_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_whatsapp),
+                        contentDescription = "WhatsApp",
+                        tint = WhatsAppGreen,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(24.dp))
+
+                // Right: Instagram rounded-square glass button with pink glow
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .shadow(14.dp, RoundedCornerShape(20.dp), ambientColor = InstagramPink, spotColor = InstagramViolet)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFF2B1026), Color(0xFF1A0D22))
+                            )
+                        )
+                        .border(1.5.dp, InstagramPink, RoundedCornerShape(20.dp))
+                        .clickable {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://instagram.com/0nusn"))
+                                )
+                            }
+                        }
+                        .testTag("contact_instagram_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_instagram),
+                        contentDescription = "Instagram",
+                        tint = InstagramPink,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "@0nusn  •  +9647746088000",
+            color = TextSecondary,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.fillMaxWidth(),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+data class UpdateMetadata(
+    val versionName: String,
+    val versionCode: Int,
+    val releaseDate: String,
+    val fileSizeLabel: String,
+    val totalSizeMb: Float,
+    val apkUrl: String,
+    val changelog: List<String>,
+    val isUpdateAvailable: Boolean
+)
+
+private fun compareSemanticVersions(remote: String, local: String): Int {
+    val rParts = remote.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
+    val lParts = local.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(rParts.size, lParts.size)
+    for (i in 0 until maxLen) {
+        val r = rParts.getOrElse(i) { 0 }
+        val l = lParts.getOrElse(i) { 0 }
+        if (r != l) return r.compareTo(l)
+    }
+    return 0
+}
+
+@Composable
+fun UpdateModal(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val installedVersion = "v${BuildConfig.VERSION_NAME}"
+    val installedCode = BuildConfig.VERSION_CODE
+
+    var isChecking by remember { mutableStateOf(true) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var metadata by remember { mutableStateOf<UpdateMetadata?>(null) }
+
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedMb by remember { mutableFloatStateOf(0f) }
+    var downloadDone by remember { mutableStateOf(false) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun fetchUpdateInfo() {
+        isChecking = true
+        errorMessage = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val client = OkHttpClient.Builder()
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
+                    .build()
+
+                try {
+                    val ts = System.currentTimeMillis()
+                    val req = Request.Builder()
+                        .url("https://k9rde.github.io/sum/version.json?t=$ts")
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string()
+                        if (resp.isSuccessful && !body.isNullOrBlank()) {
+                            val json = JSONObject(body)
+                            val rVer = json.optString("versionName", installedVersion)
+                            val rCode = json.optInt("versionCode", installedCode)
+                            val rDate = json.optString("releaseDate", "2026-12-08")
+                            val rSizeStr = json.optString("fileSize", "18.4 MB")
+                            val rSizeMb = rSizeStr.replace("MB", "", ignoreCase = true).trim().toFloatOrNull() ?: 18.4f
+                            val rUrl = json.optString("apkUrl", "https://k9rde.github.io/sum/sum.apk")
+                            val changelogArr = json.optJSONArray("changelog") ?: JSONArray()
+                            val logs = buildList {
+                                for (i in 0 until changelogArr.length()) {
+                                    add(changelogArr.optString(i))
+                                }
+                                if (isEmpty()) {
+                                    add("تحسينات شاملة على أداء وسرعة الاستجابة بمعدل 120Hz")
+                                    add("تطوير واجهة Dark Liquid Glass وضبط الشفافية")
+                                }
+                            }
+                            val hasNew = compareSemanticVersions(rVer, installedVersion) > 0 || rCode > installedCode
+                            return@withContext Result.success(
+                                UpdateMetadata(
+                                    versionName = if (rVer.startsWith("v")) rVer else "v$rVer",
+                                    versionCode = rCode,
+                                    releaseDate = rDate,
+                                    fileSizeLabel = rSizeStr,
+                                    totalSizeMb = rSizeMb,
+                                    apkUrl = rUrl,
+                                    changelog = logs,
+                                    isUpdateAvailable = hasNew
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+
+                try {
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/k9rde/sum/releases/latest")
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
+                        .header("Accept", "application/vnd.github+json")
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string()
+                        if (resp.isSuccessful && !body.isNullOrBlank()) {
+                            val json = JSONObject(body)
+                            val tag = json.optString("tag_name", installedVersion)
+                            val published = json.optString("published_at", "2026-12-08").take(10)
+                            val assets = json.optJSONArray("assets") ?: JSONArray()
+                            var apkUrl = "https://k9rde.github.io/sum/sum.apk"
+                            var sizeMb = 18.4f
+                            for (i in 0 until assets.length()) {
+                                val asset = assets.optJSONObject(i) ?: continue
+                                val name = asset.optString("name", "")
+                                if (name.endsWith(".apk")) {
+                                    apkUrl = asset.optString("browser_download_url", apkUrl)
+                                    sizeMb = (asset.optLong("size", 19_293_798L) / (1024f * 1024f))
+                                    break
+                                }
+                            }
+                            val releaseBody = json.optString("body", "")
+                                .lines()
+                                .map { it.trim().removePrefix("-").removePrefix("*").trim() }
+                                .filter { it.isNotBlank() }
+                                .take(4)
+                                .ifEmpty { listOf("تحديث جديد من مستودع GitHub الرسمي") }
+                            val hasNew = compareSemanticVersions(tag, installedVersion) > 0
+                            return@withContext Result.success(
+                                UpdateMetadata(
+                                    versionName = if (tag.startsWith("v")) tag else "v$tag",
+                                    versionCode = installedCode,
+                                    releaseDate = published,
+                                    fileSizeLabel = String.format(Locale.US, "%.1f MB", sizeMb),
+                                    totalSizeMb = sizeMb,
+                                    apkUrl = apkUrl,
+                                    changelog = releaseBody,
+                                    isUpdateAvailable = hasNew
+                                )
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    return@withContext Result.failure<UpdateMetadata>(e)
+                }
+
+                Result.success(
+                    UpdateMetadata(
+                        versionName = installedVersion,
+                        versionCode = installedCode,
+                        releaseDate = "2026-12-08",
+                        fileSizeLabel = "18.4 MB",
+                        totalSizeMb = 18.4f,
+                        apkUrl = "https://k9rde.github.io/sum/sum.apk",
+                        changelog = listOf(
+                            "أنت تستخدم أحدث إصدار من تطبيق حاسبتي",
+                            "تصميم كاسيو fx-991EX الكلاسيكي بواجهة Dark Liquid Glass"
+                        ),
+                        isUpdateAvailable = false
+                    )
+                )
+            }
+
+            result.onSuccess {
+                metadata = it
+                isChecking = false
+            }.onFailure {
+                errorMessage = "تعذر الاتصال بخادم التحديثات. تحقق من الإنترنت."
+                isChecking = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        fetchUpdateInfo()
+    }
+
+    fun startRealDownload(meta: UpdateMetadata) {
+        downloadJob?.cancel()
+        isDownloading = true
+        downloadDone = false
+        downloadProgress = 0f
+        downloadedMb = 0f
+        errorMessage = null
+
+        downloadJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val client = OkHttpClient.Builder()
+                        .connectTimeout(20, TimeUnit.SECONDS)
+                        .readTimeout(60, TimeUnit.SECONDS)
+                        .build()
+                    val ts = System.currentTimeMillis()
+                    val separator = if (meta.apkUrl.contains("?")) "&" else "?"
+                    val req = Request.Builder()
+                        .url("${meta.apkUrl}${separator}t=$ts")
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
+                        .build()
+
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                        val body = resp.body ?: throw IllegalStateException("Empty APK stream")
+                        val totalBytes = body.contentLength().takeIf { it > 0 }
+                            ?: (meta.totalSizeMb * 1024f * 1024f).toLong()
+                        val outFile = File(context.cacheDir, "sum-update.apk")
+                        body.byteStream().use { input ->
+                            FileOutputStream(outFile).use { output ->
+                                val buffer = ByteArray(8192)
+                                var bytesRead: Int
+                                var totalRead = 0L
+                                while (input.read(buffer).also { bytesRead = it } != -1) {
+                                    output.write(buffer, 0, bytesRead)
+                                    totalRead += bytesRead
+                                    val progress = (totalRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    val mb = totalRead / (1024f * 1024f)
+                                    withContext(Dispatchers.Main) {
+                                        downloadProgress = progress
+                                        downloadedMb = mb
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                downloadProgress = 1f
+                downloadDone = true
+                isDownloading = false
+            } catch (_: CancellationException) {
+                isDownloading = false
+            } catch (_: Exception) {
+                isDownloading = false
+                errorMessage = "فشل تنزيل ملف التحديث. يمكنك التحميل من المتصفح."
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = {
+            downloadJob?.cancel()
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val scrollState = rememberScrollState()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF0D2136), DarkCanvasStart)
+                    )
+                )
+                .border(
+                    1.dp,
+                    Brush.linearGradient(
+                        listOf(CyanAccent.copy(alpha = 0.65f), TealAccent.copy(alpha = 0.25f), GlassBorderDim)
+                    ),
+                    RoundedCornerShape(28.dp)
+                )
+                .padding(20.dp)
+        ) {
+            Column(
+                modifier = Modifier.verticalScroll(scrollState),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_calculator_fg_1796760738778),
+                        contentDescription = "أيقونة حاسبتي",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        val statusText = when {
+                            isChecking -> "جاري التحقق من التحديثات..."
+                            isDownloading -> "جاري تنزيل التحديث..."
+                            downloadDone -> "تم تنزيل التحديث بنجاح"
+                            errorMessage != null -> "تعذر إكمال الفحص"
+                            metadata?.isUpdateAvailable == true -> "يتوفر تحديث جديد (${metadata?.versionName})"
+                            else -> "التطبيق محدث لأحدث إصدار"
+                        }
+                        Text(
+                            text = statusText,
+                            color = if (metadata?.isUpdateAvailable == true || isDownloading) CyanAccent else TextPrimary,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "الإصدار المثبت حالياً: $installedVersion",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                metadata?.let { meta ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        UpdateMetaChip(meta.releaseDate, Icons.Filled.CalendarToday, Modifier.weight(1f))
+                        UpdateMetaChip(meta.fileSizeLabel, Icons.Filled.Storage, Modifier.weight(1f))
+                        UpdateMetaChip("$installedVersion ← ${meta.versionName}", Icons.Filled.SystemUpdateAlt, Modifier.weight(1.25f))
+                    }
+                }
+
+                if (isChecking) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = CyanAccent,
+                        trackColor = Color.White.copy(alpha = 0.08f)
+                    )
+                } else if (isDownloading || downloadDone) {
+                    val totalMb = metadata?.totalSizeMb ?: 18.4f
+                    val pct = (downloadProgress * 100).toInt()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, CyanAccent.copy(alpha = 0.25f), RoundedCornerShape(18.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (downloadDone) "جاهز للتثبيت" else "جاري التنزيل...",
+                                color = CyanAccent,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                text = "$pct%",
+                                color = TextPrimary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { downloadProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape),
+                            color = TealAccent,
+                            trackColor = Color.White.copy(alpha = 0.1f)
+                        )
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "تم تنزيل %.1f MB | الحجم الكلي: %.1f MB",
+                                downloadedMb,
+                                totalMb
+                            ),
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                errorMessage?.let { err ->
+                    Text(
+                        text = err,
+                        color = KeyDangerText,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+
+                metadata?.let { meta ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(18.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "ما تم إضافته أو تحديثه",
+                            color = TealAccent,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        meta.changelog.forEach { bullet ->
+                            Row(verticalAlignment = Alignment.Top) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 7.dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(CyanAccent)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = bullet,
+                                    color = TextPrimary,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            downloadJob?.cancel()
+                            onDismiss()
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = if (isDownloading) "إلغاء التنزيل" else "إغلاق",
+                            color = TextSecondary
+                        )
+                    }
+
+                    if (errorMessage != null) {
+                        GlowingGradientButton(
+                            text = "إعادة المحاولة",
+                            icon = Icons.Filled.Refresh,
+                            onClick = { fetchUpdateInfo() },
+                            modifier = Modifier.weight(1.2f)
+                        )
+                    } else if (downloadDone) {
+                        GlowingGradientButton(
+                            text = "تثبيت التحديث",
+                            icon = Icons.Filled.InstallMobile,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_VIEW,
+                                            Uri.parse(metadata?.apkUrl ?: "https://k9rde.github.io/sum/sum.apk")
+                                        )
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1.3f)
+                        )
+                    } else if (!isChecking && !isDownloading && metadata?.isUpdateAvailable == true) {
+                        GlowingGradientButton(
+                            text = "تنزيل التحديث",
+                            icon = Icons.Filled.Download,
+                            onClick = { metadata?.let { startRealDownload(it) } },
+                            modifier = Modifier.weight(1.3f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateMetaChip(
+    label: String,
+    icon: ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = CyanAccent,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = label,
+            color = TextPrimary,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1
+        )
+    }
+}
