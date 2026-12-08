@@ -12,12 +12,16 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  val versionJsonText = providers.fileContents(rootProject.layout.projectDirectory.file("docs/version.json")).asText.orNull ?: ""
+  val manifestVersionCode = Regex("\"versionCode\"\\s*:\\s*(\\d+)").find(versionJsonText)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+  val manifestVersionName = Regex("\"versionName\"\\s*:\\s*\"v?([^\"]+)\"").find(versionJsonText)?.groupValues?.get(1) ?: "1.0.0"
+
   defaultConfig {
     applicationId = "com.k9rde.sum"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0.0"
+    versionCode = manifestVersionCode
+    versionName = manifestVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

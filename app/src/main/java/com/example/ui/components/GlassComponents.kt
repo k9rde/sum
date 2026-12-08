@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,15 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -81,31 +75,40 @@ fun LiquidGlassBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     Box(
         modifier = modifier
             .fillMaxSize()
             .drawBehind {
                 drawRect(
                     brush = Brush.linearGradient(
-                        colors = listOf(DarkCanvasStart, DarkCanvasMid, DarkCanvasEnd),
+                        colors = listOf(palette.canvasStart, palette.canvasMid, palette.canvasEnd),
                         start = Offset.Zero,
                         end = Offset(size.width, size.height)
                     )
                 )
-                // Ambient Cyan Lighting (Top-Right)
+                // Ambient Primary Lighting (Top-Right)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0x3D38BDF8), Color(0x0D38BDF8), Color.Transparent),
+                        colors = listOf(
+                            palette.primaryAccent.copy(alpha = 0.24f),
+                            palette.primaryAccent.copy(alpha = 0.05f),
+                            Color.Transparent
+                        ),
                         center = Offset(size.width * 0.88f, size.height * 0.12f),
                         radius = size.width * 0.68f
                     ),
                     center = Offset(size.width * 0.88f, size.height * 0.12f),
                     radius = size.width * 0.68f
                 )
-                // Ambient Teal Lighting (Bottom-Left)
+                // Ambient Secondary Lighting (Bottom-Left)
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(Color(0x362DD4BF), Color(0x0A2DD4BF), Color.Transparent),
+                        colors = listOf(
+                            palette.secondaryAccent.copy(alpha = 0.21f),
+                            palette.secondaryAccent.copy(alpha = 0.04f),
+                            Color.Transparent
+                        ),
                         center = Offset(size.width * 0.12f, size.height * 0.82f),
                         radius = size.width * 0.72f
                     ),
@@ -123,15 +126,16 @@ fun GlassCard(
     opacity: Float = 0.14f,
     cornerRadius: Dp = 24.dp,
     contentPadding: PaddingValues = PaddingValues(16.dp),
-    borderHighlight: Color = CyanAccent,
+    borderHighlight: Color = LocalGlassPalette.current.primaryAccent,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     val shape = RoundedCornerShape(cornerRadius)
     val clampedOpacity = opacity.coerceIn(0.04f, 0.55f)
     val surfaceBrush = Brush.linearGradient(
         colors = listOf(
             Color.White.copy(alpha = clampedOpacity * 1.15f),
-            GlassBaseDark.copy(alpha = (0.50f + clampedOpacity * 0.65f).coerceAtMost(0.92f))
+            palette.cardDark.copy(alpha = (0.50f + clampedOpacity * 0.65f).coerceAtMost(0.92f))
         ),
         start = Offset.Zero,
         end = Offset(600f, 800f)
@@ -167,6 +171,7 @@ fun GlassKeySurface(
     borderColor: Color? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -176,7 +181,7 @@ fun GlassKeySurface(
     )
     val shape = RoundedCornerShape(cornerRadius)
     val bgBrush = if (isAccent) {
-        Brush.linearGradient(listOf(CyanAccent, TealAccent))
+        Brush.linearGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
     } else {
         val baseAlpha = (opacity * 0.9f).coerceIn(0.06f, 0.48f)
         Brush.verticalGradient(
@@ -184,7 +189,7 @@ fun GlassKeySurface(
                 if (tint != Color.Transparent) tint.copy(alpha = (baseAlpha + 0.16f).coerceAtMost(0.58f))
                 else Color.White.copy(alpha = baseAlpha + 0.05f),
                 if (tint != Color.Transparent) tint.copy(alpha = baseAlpha)
-                else KeyNumBg.copy(alpha = 0.78f)
+                else palette.keyBg.copy(alpha = 0.78f)
             )
         )
     }
@@ -201,7 +206,7 @@ fun GlassKeySurface(
                 scaleY = scale
             }
             .then(
-                if (isAccent) Modifier.shadow(14.dp, shape, ambientColor = CyanAccent, spotColor = TealAccent)
+                if (isAccent) Modifier.shadow(14.dp, shape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                 else Modifier
             )
             .clip(shape)
@@ -209,7 +214,7 @@ fun GlassKeySurface(
             .border(1.dp, strokeColor, shape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = ripple(color = if (isAccent) DarkCanvasStart else CyanAccent),
+                indication = ripple(color = if (isAccent) palette.canvasStart else palette.primaryAccent),
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center,
@@ -221,17 +226,18 @@ fun GlassKeySurface(
 fun GlowingIconCircle(
     icon: ImageVector,
     contentDescription: String?,
-    color: Color = CyanAccent,
+    color: Color = LocalGlassPalette.current.primaryAccent,
     size: Dp = 46.dp,
     iconSize: Dp = 24.dp
 ) {
+    val palette = LocalGlassPalette.current
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF102A43), Color(0xFF091B2C))
+                    listOf(palette.keyBg, palette.canvasEnd)
                 )
             )
             .border(1.5.dp, color, CircleShape),
@@ -254,6 +260,7 @@ fun LiquidGlassSlider(
     steps: Int = 0,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalGlassPalette.current
     val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
     var trackWidthPx by remember { mutableFloatStateOf(1f) }
     val density = LocalDensity.current
@@ -289,7 +296,6 @@ fun LiquidGlassSlider(
                 },
             contentAlignment = Alignment.CenterStart
         ) {
-            // Track background
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -298,16 +304,14 @@ fun LiquidGlassSlider(
                     .background(Color.White.copy(alpha = 0.12f))
                     .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             )
-            // Glowing active Cyan-Teal track
             Box(
                 modifier = Modifier
                     .fillMaxWidth(fraction.coerceAtLeast(0.02f))
                     .height(8.dp)
-                    .shadow(8.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    .shadow(8.dp, CircleShape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                     .clip(CircleShape)
-                    .background(Brush.horizontalGradient(listOf(CyanAccent, TealAccent)))
+                    .background(Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent)))
             )
-            // Translucent Glass Thumb
             val thumbSize = 26.dp
             val thumbOffsetDp = with(density) {
                 ((trackWidthPx - thumbSize.toPx()) * fraction).coerceAtLeast(0f).toDp()
@@ -316,11 +320,11 @@ fun LiquidGlassSlider(
                 modifier = Modifier
                     .offset(x = thumbOffsetDp)
                     .size(thumbSize)
-                    .shadow(12.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    .shadow(12.dp, CircleShape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = 0.52f), CyanAccent.copy(alpha = 0.38f))
+                            listOf(Color.White.copy(alpha = 0.52f), palette.primaryAccent.copy(alpha = 0.38f))
                         )
                     )
                     .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
@@ -335,13 +339,14 @@ fun LiquidGlassSwitch(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = LocalGlassPalette.current
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 24.dp else 3.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.7f),
         label = "switch_thumb"
     )
     val trackBrush = if (checked) {
-        Brush.horizontalGradient(listOf(CyanAccent, TealAccent))
+        Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
     } else {
         Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.08f)))
     }
@@ -351,7 +356,7 @@ fun LiquidGlassSwitch(
             modifier = modifier
                 .size(width = 54.dp, height = 30.dp)
                 .then(
-                    if (checked) Modifier.shadow(10.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+                    if (checked) Modifier.shadow(10.dp, CircleShape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                     else Modifier
                 )
                 .clip(CircleShape)
@@ -389,6 +394,7 @@ fun GlowingGradientButton(
     icon: ImageVector? = null,
     enabled: Boolean = true
 ) {
+    val palette = LocalGlassPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -398,7 +404,7 @@ fun GlowingGradientButton(
     )
     val shape = RoundedCornerShape(22.dp)
     val brush = if (enabled) {
-        Brush.horizontalGradient(listOf(CyanAccent, TealAccent))
+        Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
     } else {
         Brush.horizontalGradient(listOf(Color(0xFF334155), Color(0xFF1E293B)))
     }
@@ -411,7 +417,7 @@ fun GlowingGradientButton(
                 scaleY = scale
             }
             .then(
-                if (enabled) Modifier.shadow(16.dp, shape, ambientColor = CyanAccent, spotColor = TealAccent)
+                if (enabled) Modifier.shadow(16.dp, shape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                 else Modifier
             )
             .clip(shape)
@@ -420,7 +426,7 @@ fun GlowingGradientButton(
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
-                indication = ripple(color = DarkCanvasStart),
+                indication = ripple(color = palette.canvasStart),
                 onClick = onClick
             )
             .padding(horizontal = 18.dp, vertical = 12.dp),
@@ -434,14 +440,14 @@ fun GlowingGradientButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (enabled) DarkCanvasStart else TextSecondary,
+                    tint = if (enabled) palette.canvasStart else TextSecondary,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = text,
-                color = if (enabled) DarkCanvasStart else TextSecondary,
+                color = if (enabled) palette.canvasStart else TextSecondary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -452,16 +458,17 @@ fun GlowingGradientButton(
 @Composable
 fun DeveloperContactCard(glassOpacity: Float) {
     val context = LocalContext.current
+    val palette = LocalGlassPalette.current
 
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         opacity = glassOpacity,
         cornerRadius = 24.dp,
-        borderHighlight = CyanAccent
+        borderHighlight = palette.primaryAccent
     ) {
         Text(
             text = "للتواصل مع المطور",
-            color = CyanAccent,
+            color = palette.primaryAccent,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.fillMaxWidth(),
@@ -745,25 +752,30 @@ fun UpdateModal(onDismiss: () -> Unit) {
                         .header("Pragma", "no-cache")
                         .build()
 
+                    val outFile = File(context.cacheDir, "sum-update.apk")
                     client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                         val body = resp.body ?: throw IllegalStateException("Empty APK stream")
                         val totalBytes = body.contentLength().takeIf { it > 0 }
-                            ?: (meta.totalSizeMb * 1024f * 1024f).toLong()
-                        val outFile = File(context.cacheDir, "sum-update.apk")
+                            ?: (meta.totalSizeMb * 1024f * 1024f).toLong().coerceAtLeast(1L)
                         body.byteStream().use { input ->
                             FileOutputStream(outFile).use { output ->
                                 val buffer = ByteArray(8192)
                                 var bytesRead: Int
                                 var totalRead = 0L
+                                var lastUiUpdate = 0L
                                 while (input.read(buffer).also { bytesRead = it } != -1) {
                                     output.write(buffer, 0, bytesRead)
                                     totalRead += bytesRead
-                                    val progress = (totalRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                                    val mb = totalRead / (1024f * 1024f)
-                                    withContext(Dispatchers.Main) {
-                                        downloadProgress = progress
-                                        downloadedMb = mb
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUiUpdate >= 50L || totalRead >= totalBytes) {
+                                        lastUiUpdate = now
+                                        val progress = (totalRead.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                        val mb = totalRead / (1024f * 1024f)
+                                        withContext(Dispatchers.Main) {
+                                            downloadProgress = progress
+                                            downloadedMb = mb
+                                        }
                                     }
                                 }
                             }
@@ -774,8 +786,10 @@ fun UpdateModal(onDismiss: () -> Unit) {
                 downloadDone = true
                 isDownloading = false
             } catch (_: CancellationException) {
+                runCatching { File(context.cacheDir, "sum-update.apk").delete() }
                 isDownloading = false
             } catch (_: Exception) {
+                runCatching { File(context.cacheDir, "sum-update.apk").delete() }
                 isDownloading = false
                 errorMessage = "فشل تنزيل ملف التحديث. يمكنك التحميل من المتصفح."
             }
@@ -1054,7 +1068,8 @@ private fun UpdateMetaChip(
             text = label,
             color = TextPrimary,
             style = MaterialTheme.typography.labelSmall,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

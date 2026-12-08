@@ -26,10 +26,11 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Keystore Secrets (Optional)
+      - name: Decode Keystore & Firebase Secrets (Optional)
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
@@ -38,6 +39,9 @@ jobs:
           fi
           if [ -n "$RELEASE_KEYSTORE_B64" ]; then
             echo "$RELEASE_KEYSTORE_B64" | base64 -d > my-upload-key.jks
+          fi
+          if [ -n "$GOOGLE_SERVICES_RAW" ]; then
+            printf '%s' "$GOOGLE_SERVICES_RAW" > app/google-services.json
           fi
 
       - name: Build Debug APK
@@ -66,6 +70,7 @@ jobs:
           [ -z "$VER_NAME" ] && VER_NAME="1.0.0"
           sed -i "s/\"fileSize\": \"[^\"]*\"/\"fileSize\": \"$APK_MB\"/" docs/version.json
           sed -i "s/\"releaseDate\": \"[^\"]*\"/\"releaseDate\": \"$TODAY\"/" docs/version.json
+          sed -i "s/الإصدار v[^ ]*/الإصدار v$VER_NAME/" docs/index.html
           echo "RELEASE_TAG=v$VER_NAME" >> "$GITHUB_ENV"
 
       - name: Upload Pages Artifact

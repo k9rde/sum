@@ -1,14 +1,16 @@
 package com.example.math
 
-import kotlin.math.abs
-
 object BaseNEngine {
 
     fun parse(value: String, base: Int): Long? {
         val clean = value.trim().replace(" ", "")
         if (clean.isEmpty()) return 0L
         return try {
-            java.lang.Long.parseLong(clean, base)
+            if (base == 10) {
+                clean.toLongOrNull()
+            } else {
+                clean.toULongOrNull(base)?.toLong()
+            }
         } catch (_: Exception) {
             null
         }

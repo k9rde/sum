@@ -1,13 +1,27 @@
 package com.example.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.PhotoMathSolver
+import com.example.ai.PhotoMathUiState
 import com.example.data.CalculationRecord
 import com.example.data.CalculatorPreferences
+import com.example.data.CustomMacro
+import com.example.export.PdfExportUiState
+import com.example.export.PdfReportGenerator
+import com.example.export.PdfReportRequest
+import com.example.math.HighPrecisionEngine
 import com.example.math.ScientificMathEngine
+import com.example.ui.theme.GlassThemePreset
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 enum class CalcMode(val casioIndex: Int, val code: String, val titleAr: String) {
     STANDARD(1, "COMP", "حساب علمي"),
@@ -15,7 +29,21 @@ enum class CalcMode(val casioIndex: Int, val code: String, val titleAr: String) 
     PROGRAMMER(3, "BASE-N", "المبرمج"),
     MATRICES(4, "MATRIX", "المصفوفات"),
     EQUATIONS(5, "EQUA", "المعادلات"),
-    CALCULUS(6, "CALC", "تفاضل وتكامل")
+    CALCULUS(6, "CALC", "تفاضل وتكامل"),
+    GRAPH(7, "GRAPH", "الرسم البياني"),
+    CAS(8, "CAS", "الجبر الرمزي"),
+    STAT(9, "STAT", "الإحصاء والتوزيعات"),
+    TABLE(10, "TABLE", "جدول القيم"),
+    CONVERT(11, "CONV", "الثوابت والتحويل"),
+    FINANCIAL(12, "FIN", "المالية والاستثمار"),
+    PHOTO_SOLVE(13, "SCAN", "حل بالصور AI"),
+    GRAPH_3D(14, "3D", "رسم ثلاثي الأبعاد"),
+    VECTORS(15, "VECTOR", "المتجهات 3D"),
+    DIGITAL(16, "LOGIC", "رقمي وكارنوف"),
+    NUMBER_THEORY(17, "N-TH", "نظرية الأعداد"),
+    ODE(18, "ODE", "معادلات تفاضلية"),
+    FORMULAS(19, "FORM", "مكتبة القوانين"),
+    PDF_EXPORT(20, "PDF", "تصدير PDF")
 }
 
 class CalculatorViewModel(application: Application) : AndroidViewModel(application) {
@@ -25,6 +53,10 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     val angleUnit: StateFlow<String> = prefs.angleUnit
     val decimalPlaces: StateFlow<Int> = prefs.decimalPlaces
     val hapticEnabled: StateFlow<Boolean> = prefs.hapticEnabled
+    val themePreset: StateFlow<GlassThemePreset> = prefs.themePreset
+    val highPrecisionEnabled: StateFlow<Boolean> = prefs.highPrecisionEnabled
+    val highPrecisionDigits: StateFlow<Int> = prefs.highPrecisionDigits
+    val customMacros: StateFlow<List<CustomMacro>> = prefs.customMacros
     val history: StateFlow<List<CalculationRecord>> = prefs.history
 
     private val _currentTab = MutableStateFlow("calculator")
@@ -32,6 +64,9 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _calcMode = MutableStateFlow(CalcMode.STANDARD)
     val calcMode: StateFlow<CalcMode> = _calcMode.asStateFlow()
+
+    private val _graphInitExpr = MutableStateFlow("x^2 - 4")
+    val graphInitExpr: StateFlow<String> = _graphInitExpr.asStateFlow()
 
     private val _expression = MutableStateFlow("")
     val expression: StateFlow<String> = _expression.asStateFlow()
@@ -45,11 +80,13 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     private val _lastAns = MutableStateFlow(0.0)
     val lastAns: StateFlow<Double> = _lastAns.asStateFlow()
 
+    private val _lastAnsText = MutableStateFlow("0")
+
     private val _memoryM = MutableStateFlow(0.0)
     val memoryM: StateFlow<Double> = _memoryM.asStateFlow()
 
     private val _variables = MutableStateFlow(
-        mapOf("A" to 0.0, "B" to 0.0, "C" to 0.0, "D" to 0.0, "X" to 0.0, "Y" to 0.0)
+        mapOf("A" to 0.0, "B" to 0.0, "C" to 0.0, "D" to 0.0, "E" to 0.0, "F" to 0.0, "X" to 0.0, "Y" to 0.0)
     )
     val variables: StateFlow<Map<String, Double>> = _variables.asStateFlow()
 
@@ -70,6 +107,67 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _historyCursor = MutableStateFlow(-1)
 
+    private val _showFloatingMiniCalc = MutableStateFlow(false)
+    val showFloatingMiniCalc: StateFlow<Boolean> = _showFloatingMiniCalc.asStateFlow()
+
+    private val _photoMathState = MutableStateFlow<PhotoMathUiState>(PhotoMathUiState.Idle)
+    val photoMathState: StateFlow<PhotoMathUiState> = _photoMathState.asStateFlow()
+
+    private val _pdfExportState = MutableStateFlow<PdfExportUiState>(PdfExportUiState.Idle)
+    val pdfExportState: StateFlow<PdfExportUiState> = _pdfExportState.asStateFlow()
+
+    fun toggleFloatingMiniCalc(force: Boolean? = null) {
+        _showFloatingMiniCalc.value = force ?: !_showFloatingMiniCalc.value
+    }
+
+    fun generatePdfReport(request: PdfReportRequest) {
+        viewModelScope.launch {
+            _pdfExportState.value = PdfExportUiState.Generating
+            try {
+                val ctx = getApplication<Application>()
+                val report = PdfReportGenerator.generate(ctx, request)
+                val pages = PdfReportGenerator.renderPreviewBitmaps(report.file)
+                _pdfExportState.value = PdfExportUiState.Ready(report, pages)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("CalculatorViewModel", "PDF generation failed", e)
+                _pdfExportState.value = PdfExportUiState.Error(
+                    e.localizedMessage ?: "تعذر إنشاء ملف PDF"
+                )
+            }
+        }
+    }
+
+    fun openPdfExportFromHistory() {
+        _calcMode.value = CalcMode.PDF_EXPORT
+        _currentTab.value = "calculator"
+        clearModifiers()
+    }
+
+    fun solveMathFromPhoto(bitmap: Bitmap, hint: String = "") {
+        viewModelScope.launch {
+            _photoMathState.value = PhotoMathUiState.Loading
+            try {
+                val solution = PhotoMathSolver.solveFromImage(bitmap, hint) { partial ->
+                    _photoMathState.value = PhotoMathUiState.Streaming(partial)
+                }
+                _photoMathState.value = PhotoMathUiState.Success(solution)
+                prefs.addRecord(solution.expression, solution.finalAnswer, "حل بالصور AI")
+            } catch (e: TimeoutCancellationException) {
+                Log.e("CalculatorViewModel", "Photo math AI timed out", e)
+                _photoMathState.value = PhotoMathUiState.Error("انتهت مهلة تحليل الصورة. حاول مجدداً بصورة أوضح.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("CalculatorViewModel", "Photo math AI failed", e)
+                _photoMathState.value = PhotoMathUiState.Error(
+                    e.localizedMessage ?: "تعذر تحليل المسألة من الصورة."
+                )
+            }
+        }
+    }
+
     fun selectTab(tab: String) {
         _currentTab.value = tab
     }
@@ -77,6 +175,19 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     fun selectMode(mode: CalcMode) {
         _calcMode.value = mode
         clearModifiers()
+    }
+
+    fun openInGraph(expr: String) {
+        if (expr.isNotBlank()) _graphInitExpr.value = expr
+        _calcMode.value = CalcMode.GRAPH
+        _currentTab.value = "calculator"
+        clearModifiers()
+    }
+
+    fun insertConstant(valueExpr: String) {
+        _calcMode.value = CalcMode.STANDARD
+        _currentTab.value = "calculator"
+        insertAtCursor(valueExpr)
     }
 
     fun toggleShift() {
@@ -102,6 +213,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     fun clearModifiers() {
         _isShift.value = false
         _isAlpha.value = false
+        _isHyp.value = false
         _isStoreMode.value = false
     }
 
@@ -138,8 +250,15 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
 
     fun historyDown() {
         val list = history.value
-        if (list.isEmpty() || _historyCursor.value <= 0) {
+        if (list.isEmpty() || _historyCursor.value < 0) {
             _historyCursor.value = -1
+            return
+        }
+        if (_historyCursor.value == 0) {
+            _historyCursor.value = -1
+            _expression.value = ""
+            _cursorIndex.value = 0
+            _result.value = "0"
             return
         }
         val nextIdx = _historyCursor.value - 1
@@ -178,6 +297,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             _variables.value = _variables.value.toMutableMap().apply { put(varName, valToStore) }
         }
+        _lastAns.value = valToStore
         _result.value = "$varName → ${ScientificMathEngine.formatResult(valToStore, decimalPlaces.value)}"
         _isStoreMode.value = false
     }
@@ -204,11 +324,24 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         val expr = _expression.value
         if (expr.isBlank()) return
         val vars = _variables.value + ("M" to _memoryM.value)
+        if (highPrecisionEnabled.value) {
+            val hp = HighPrecisionEngine.evaluate(expr, highPrecisionDigits.value, _lastAnsText.value, vars)
+            if (hp != null) {
+                _lastAnsText.value = hp
+                _lastAns.value = hp.toDoubleOrNull() ?: 0.0
+                _result.value = hp
+                _fractionState.value = 0
+                prefs.addRecord(expr, hp, "Casio HP-${highPrecisionDigits.value}")
+                clearModifiers()
+                return
+            }
+        }
         val value = ScientificMathEngine.evaluateDouble(expr, angleUnit.value, _lastAns.value, vars)
         if (value == null || value.isNaN() || value.isInfinite()) {
             _result.value = if (value != null && (value.isNaN() || value.isInfinite())) "Math ERROR" else "Syntax ERROR"
         } else {
             _lastAns.value = value
+            _lastAnsText.value = value.toString()
             val formatted = ScientificMathEngine.formatResult(value, decimalPlaces.value)
             _result.value = formatted
             _fractionState.value = 0
@@ -254,6 +387,13 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         val vars = _variables.value + ("M" to _memoryM.value)
+        if (highPrecisionEnabled.value) {
+            val hp = HighPrecisionEngine.evaluate(expr, highPrecisionDigits.value, _lastAnsText.value, vars)
+            if (hp != null) {
+                _result.value = hp
+                return
+            }
+        }
         val preview = ScientificMathEngine.evaluateDouble(expr, angleUnit.value, _lastAns.value, vars)
         if (preview != null && !preview.isNaN() && !preview.isInfinite()) {
             _result.value = ScientificMathEngine.formatResult(preview, decimalPlaces.value)
@@ -288,8 +428,22 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         }
         setAngleUnit(next)
     }
-    fun setDecimalPlaces(places: Int) = prefs.setDecimalPlaces(places)
+    fun setDecimalPlaces(places: Int) {
+        prefs.setDecimalPlaces(places)
+        updateLivePreview(_expression.value)
+    }
     fun setHapticEnabled(enabled: Boolean) = prefs.setHapticEnabled(enabled)
+    fun setThemePreset(preset: GlassThemePreset) = prefs.setThemePreset(preset)
+    fun setHighPrecisionEnabled(enabled: Boolean) {
+        prefs.setHighPrecisionEnabled(enabled)
+        updateLivePreview(_expression.value)
+    }
+    fun setHighPrecisionDigits(digits: Int) {
+        prefs.setHighPrecisionDigits(digits)
+        updateLivePreview(_expression.value)
+    }
+    fun addMacro(label: String, expression: String) = prefs.addMacro(label, expression)
+    fun deleteMacro(id: String) = prefs.deleteMacro(id)
     fun deleteRecord(id: String) = prefs.deleteRecord(id)
     fun clearHistory() = prefs.clearHistory()
     fun exportJson(): String = prefs.exportHistoryJson()
@@ -297,8 +451,12 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     fun importHistory(content: String): Int = prefs.importHistory(content)
     fun resetAll() {
         prefs.resetAll()
+        _lastAns.value = 0.0
+        _lastAnsText.value = "0"
         _memoryM.value = 0.0
-        _variables.value = mapOf("A" to 0.0, "B" to 0.0, "C" to 0.0, "D" to 0.0, "X" to 0.0, "Y" to 0.0)
+        _graphInitExpr.value = "x^2 - 4"
+        _calcMode.value = CalcMode.STANDARD
+        _variables.value = mapOf("A" to 0.0, "B" to 0.0, "C" to 0.0, "D" to 0.0, "E" to 0.0, "F" to 0.0, "X" to 0.0, "Y" to 0.0)
         clear()
     }
 }

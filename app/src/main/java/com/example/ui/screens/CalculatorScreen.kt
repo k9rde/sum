@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -14,6 +15,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -29,7 +31,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.math.ScientificMathEngine
 import com.example.ui.CalcMode
 import com.example.ui.CalculatorViewModel
 import com.example.ui.components.GlassCard
@@ -59,10 +61,15 @@ private val CasioAcCoral = Color(0xFFF43F5E)
 fun CalculatorScreen(
     viewModel: CalculatorViewModel
 ) {
+    val palette = LocalGlassPalette.current
     val glassOpacity by viewModel.glassOpacity.collectAsState()
     val angleUnit by viewModel.angleUnit.collectAsState()
     val decimalPlaces by viewModel.decimalPlaces.collectAsState()
     val hapticEnabled by viewModel.hapticEnabled.collectAsState()
+    val highPrecisionEnabled by viewModel.highPrecisionEnabled.collectAsState()
+    val highPrecisionDigits by viewModel.highPrecisionDigits.collectAsState()
+    val customMacros by viewModel.customMacros.collectAsState()
+    val graphInitExpr by viewModel.graphInitExpr.collectAsState()
     val calcMode by viewModel.calcMode.collectAsState()
     val expression by viewModel.expression.collectAsState()
     val cursorIndex by viewModel.cursorIndex.collectAsState()
@@ -73,6 +80,7 @@ fun CalculatorScreen(
     val isHyp by viewModel.isHyp.collectAsState()
     val isStoreMode by viewModel.isStoreMode.collectAsState()
     val fractionState by viewModel.fractionState.collectAsState()
+    val showFloatingMiniCalc by viewModel.showFloatingMiniCalc.collectAsState()
 
     var showMenuGrid by remember { mutableStateOf(false) }
     var showVarsSheet by remember { mutableStateOf(false) }
@@ -83,15 +91,52 @@ fun CalculatorScreen(
         if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
+    BackHandler(enabled = showMenuGrid || calcMode != CalcMode.STANDARD) {
+        if (showMenuGrid) {
+            showMenuGrid = false
+        } else if (calcMode != CalcMode.STANDARD) {
+            viewModel.selectMode(CalcMode.STANDARD)
+        }
+    }
+
     if (showVarsSheet) {
         AlertDialog(
             onDismissRequest = { showVarsSheet = false },
-            containerColor = Color(0xFF0B1C2E),
-            titleContentColor = CyanAccent,
+            containerColor = palette.cardDark,
+            titleContentColor = palette.primaryAccent,
             textContentColor = TextPrimary,
-            title = { Text("ذاكرة المتغيرات (CASIO RCL)", fontWeight = FontWeight.Bold) },
+            title = { Text("المتغيرات والاختصارات (OPTN / VAR)", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("الاختصارات المخصصة:", color = palette.secondaryAccent, style = MaterialTheme.typography.labelMedium)
+                    if (customMacros.isEmpty()) {
+                        Text("يمكنك إضافة اختصارات من الإعدادات", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        customMacros.forEach { macro ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(palette.primaryAccent.copy(alpha = 0.12f))
+                                    .clickable {
+                                        viewModel.insertAtCursor(macro.expression)
+                                        showVarsSheet = false
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(macro.label, color = palette.primaryAccent, fontWeight = FontWeight.Bold)
+                                Text(macro.expression, color = TextPrimary, fontFamily = MonoFontFamily, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), modifier = Modifier.padding(vertical = 4.dp))
+                    Text("ذاكرة المتغيرات (CASIO RCL):", color = CasioAlphaPink, style = MaterialTheme.typography.labelMedium)
                     (variables + ("M" to memoryM)).forEach { (k, v) ->
                         Row(
                             modifier = Modifier
@@ -106,14 +151,26 @@ fun CalculatorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(k, color = CasioAlphaPink, fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold)
-                            Text(v.toString(), color = TextPrimary, fontFamily = MonoFontFamily)
+                            Text(
+                                text = ScientificMathEngine.formatResult(v, decimalPlaces),
+                                color = TextPrimary,
+                                fontFamily = MonoFontFamily
+                            )
                         }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showVarsSheet = false }) {
-                    Text("إغلاق", color = CyanAccent)
+                    Text("إغلاق", color = palette.primaryAccent)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showVarsSheet = false
+                    viewModel.selectTab("settings")
+                }) {
+                    Text("إدارة الاختصارات", color = palette.secondaryAccent)
                 }
             }
         )
@@ -154,14 +211,14 @@ fun CalculatorScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "fx-991EX",
-                                color = CyanAccent,
+                                color = palette.primaryAccent,
                                 fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )
                         }
                         Text(
-                            text = "CLASSWIZ  •  NATURAL-V.P.A.M.",
+                            text = "CLASSWIZ  •  PRO SCIENTIFIC",
                             color = TextMuted,
                             fontFamily = MonoFontFamily,
                             fontSize = 9.sp,
@@ -171,22 +228,21 @@ fun CalculatorScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        // Solar Panel Glass Cell Strip
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF0A1624))
+                                .background(palette.canvasStart)
                                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                .padding(horizontal = 3.dp, vertical = 3.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             repeat(4) {
                                 Box(
                                     modifier = Modifier
-                                        .width(12.dp)
-                                        .height(15.dp)
+                                        .width(9.dp)
+                                        .height(14.dp)
                                         .background(
                                             Brush.verticalGradient(
                                                 listOf(Color(0xFF1E293B), Color(0xFF0F172A))
@@ -197,13 +253,33 @@ fun CalculatorScreen(
                             }
                         }
 
-                        // Icon-Only Glowing Circular Settings Button in Top Corner
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF0D243A))
-                                .border(1.5.dp, CyanAccent, CircleShape)
+                                .background(if (showFloatingMiniCalc) palette.secondaryAccent.copy(alpha = 0.25f) else palette.keyBg)
+                                .border(1.5.dp, if (showFloatingMiniCalc) palette.secondaryAccent else Color.White.copy(alpha = 0.28f), CircleShape)
+                                .clickable {
+                                    tap()
+                                    viewModel.toggleFloatingMiniCalc()
+                                }
+                                .testTag("top_floating_mini_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureInPictureAlt,
+                                contentDescription = "حاسبة مصغرة عائمة",
+                                tint = if (showFloatingMiniCalc) palette.secondaryAccent else Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(palette.keyBg)
+                                .border(1.5.dp, palette.primaryAccent, CircleShape)
                                 .clickable {
                                     tap()
                                     viewModel.selectTab("settings")
@@ -222,7 +298,6 @@ fun CalculatorScreen(
                 }
             }
 
-            // 2. Casio Natural V.P.A.M. LCD/Glass Display
             if (calcMode != CalcMode.PROGRAMMER) {
                 CasioLcdDisplay(
                     glassOpacity = glassOpacity,
@@ -233,6 +308,8 @@ fun CalculatorScreen(
                     isHyp = isHyp,
                     isStore = isStoreMode,
                     hasMemory = memoryM != 0.0,
+                    highPrecisionEnabled = highPrecisionEnabled,
+                    highPrecisionDigits = highPrecisionDigits,
                     fractionState = fractionState,
                     expression = expression,
                     cursorIndex = cursorIndex,
@@ -284,7 +361,7 @@ fun CalculatorScreen(
                         CasioPillControlKey(
                             label = if (showMenuGrid) "CLOSE MENU" else "OPTN / VAR",
                             active = showVarsSheet,
-                            activeColor = TealAccent,
+                            activeColor = palette.secondaryAccent,
                             glassOpacity = glassOpacity,
                             isCompact = isCompactH,
                             modifier = Modifier.fillMaxWidth(),
@@ -318,7 +395,7 @@ fun CalculatorScreen(
                             CasioPillControlKey(
                                 label = "MENU",
                                 active = showMenuGrid,
-                                activeColor = CyanAccent,
+                                activeColor = palette.primaryAccent,
                                 glassOpacity = glassOpacity,
                                 isCompact = isCompactH,
                                 modifier = Modifier
@@ -329,7 +406,7 @@ fun CalculatorScreen(
                             CasioPillControlKey(
                                 label = "ON",
                                 active = false,
-                                activeColor = TealAccent,
+                                activeColor = palette.secondaryAccent,
                                 glassOpacity = glassOpacity,
                                 isCompact = isCompactH,
                                 modifier = Modifier.weight(1f),
@@ -344,7 +421,7 @@ fun CalculatorScreen(
                         CasioPillControlKey(
                             label = "MODE: ${calcMode.code}",
                             active = calcMode != CalcMode.STANDARD,
-                            activeColor = CyanAccent,
+                            activeColor = palette.primaryAccent,
                             glassOpacity = glassOpacity,
                             isCompact = isCompactH,
                             modifier = Modifier.fillMaxWidth(),
@@ -490,7 +567,264 @@ fun CalculatorScreen(
                                 ProgrammerPanel(
                                     glassOpacity = glassOpacity,
                                     hapticEnabled = hapticEnabled,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) },
+                                    onOpenDigitalConverter = {
+                                        tap()
+                                        viewModel.selectMode(CalcMode.DIGITAL)
+                                    }
+                                )
+                            }
+                        }
+                        CalcMode.GRAPH -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                GraphingPanel(
+                                    glassOpacity = glassOpacity,
+                                    angleUnit = angleUnit,
+                                    decimalPlaces = decimalPlaces,
+                                    initialExpr = graphInitExpr,
                                     onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.CAS -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                CasPanel(
+                                    glassOpacity = glassOpacity,
+                                    onOpenInGraph = { expr -> viewModel.openInGraph(expr) },
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.STAT -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                StatisticsPanel(
+                                    glassOpacity = glassOpacity,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.TABLE -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                TablePanel(
+                                    glassOpacity = glassOpacity,
+                                    angleUnit = angleUnit,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.CONVERT -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                ConverterPanel(
+                                    glassOpacity = glassOpacity,
+                                    decimalPlaces = decimalPlaces,
+                                    onInsertConstant = { valExpr -> viewModel.insertConstant(valExpr) },
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.FINANCIAL -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                FinancialPanel(
+                                    glassOpacity = glassOpacity,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.PHOTO_SOLVE -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                PhotoSolvePanel(
+                                    viewModel = viewModel,
+                                    glassOpacity = glassOpacity
+                                )
+                            }
+                        }
+                        CalcMode.GRAPH_3D -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                Graph3DPanel(
+                                    glassOpacity = glassOpacity,
+                                    angleUnit = angleUnit,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.VECTORS -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                Vectors3DPanel(
+                                    glassOpacity = glassOpacity,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.DIGITAL -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                DigitalLogicPanel(
+                                    glassOpacity = glassOpacity,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.NUMBER_THEORY -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                NumberTheoryPanel(
+                                    glassOpacity = glassOpacity,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.ODE -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                OdeSolverPanel(
+                                    glassOpacity = glassOpacity,
+                                    angleUnit = angleUnit,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.FORMULAS -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                FormulasPanel(
+                                    glassOpacity = glassOpacity,
+                                    decimalPlaces = decimalPlaces,
+                                    onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) }
+                                )
+                            }
+                        }
+                        CalcMode.PDF_EXPORT -> Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BackToCompBanner { tap(); viewModel.selectMode(CalcMode.STANDARD) }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .imePadding()
+                            ) {
+                                PdfExportPanel(
+                                    viewModel = viewModel,
+                                    glassOpacity = glassOpacity
                                 )
                             }
                         }
@@ -511,6 +845,8 @@ private fun CasioLcdDisplay(
     isHyp: Boolean,
     isStore: Boolean,
     hasMemory: Boolean,
+    highPrecisionEnabled: Boolean,
+    highPrecisionDigits: Int,
     fractionState: Int,
     expression: String,
     cursorIndex: Int,
@@ -518,6 +854,7 @@ private fun CasioLcdDisplay(
     isCompact: Boolean = false,
     onCycleAngle: () -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     val infiniteTransition = rememberInfiniteTransition(label = "cursor_blink")
     val cursorAlpha by infiniteTransition.animateFloat(
         initialValue = 1f,
@@ -531,20 +868,19 @@ private fun CasioLcdDisplay(
         opacity = (glassOpacity + 0.04f).coerceAtMost(0.55f),
         cornerRadius = 20.dp,
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (isCompact) 7.dp else 9.dp),
-        borderHighlight = TealAccent
+        borderHighlight = palette.secondaryAccent
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            // Casio Top LCD Status Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     LcdBadge("S", isShift, CasioShiftGold)
                     LcdBadge("A", isAlpha, CasioAlphaPink)
-                    LcdBadge("STO", isStore, CyanAccent)
-                    LcdBadge("HYP", isHyp, TealAccent)
+                    LcdBadge("STO", isStore, palette.primaryAccent)
+                    LcdBadge("HYP", isHyp, palette.secondaryAccent)
                     LcdBadge("M", hasMemory, TextPrimary)
                     LcdBadge(
                         text = when (angleUnit) {
@@ -553,14 +889,17 @@ private fun CasioLcdDisplay(
                             else -> "G"
                         },
                         active = true,
-                        color = CyanAccent,
+                        color = palette.primaryAccent,
                         onClick = onCycleAngle
                     )
+                    if (highPrecisionEnabled) {
+                        LcdBadge("HP$highPrecisionDigits", true, palette.secondaryAccent)
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (fractionState > 0) {
-                        LcdBadge(if (fractionState == 2) "a b/c" else "d/c", true, TealAccent)
+                        LcdBadge(if (fractionState == 2) "a b/c" else "d/c", true, palette.secondaryAccent)
                     }
                     Text(
                         text = "Math ▲▼ ${calcMode.code}",
@@ -573,52 +912,71 @@ private fun CasioLcdDisplay(
 
             Spacer(modifier = Modifier.height(if (isCompact) 4.dp else 6.dp))
 
-            // Expression with Cursor (fixed 2-line height so display never shifts keypad)
             val safeCursor = cursorIndex.coerceIn(0, expression.length)
             val annotatedExpr = buildAnnotatedString {
                 if (expression.isEmpty()) {
-                    withStyle(SpanStyle(color = CyanAccent.copy(alpha = cursorAlpha), fontWeight = FontWeight.Bold)) {
+                    withStyle(SpanStyle(color = palette.primaryAccent.copy(alpha = cursorAlpha), fontWeight = FontWeight.Bold)) {
                         append("|")
                     }
                 } else {
                     append(expression.substring(0, safeCursor))
-                    withStyle(SpanStyle(color = CyanAccent.copy(alpha = cursorAlpha), fontWeight = FontWeight.Bold)) {
+                    withStyle(SpanStyle(color = palette.primaryAccent.copy(alpha = cursorAlpha), fontWeight = FontWeight.Bold)) {
                         append("|")
                     }
                     append(expression.substring(safeCursor))
                 }
             }
+            val exprScroll = rememberScrollState()
+            LaunchedEffect(expression.length, safeCursor) {
+                if (safeCursor >= expression.length - 1) {
+                    exprScroll.scrollTo(exprScroll.maxValue)
+                }
+            }
 
-            Text(
-                text = annotatedExpr,
-                color = TextPrimary.copy(alpha = 0.9f),
-                fontFamily = MonoFontFamily,
-                fontSize = if (isCompact) 15.sp else 17.sp,
-                lineHeight = if (isCompact) 19.sp else 22.sp,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Start,
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("display_expression")
-            )
+                    .height(if (isCompact) 40.dp else 46.dp)
+                    .verticalScroll(exprScroll)
+            ) {
+                Text(
+                    text = annotatedExpr,
+                    color = TextPrimary.copy(alpha = 0.9f),
+                    fontFamily = MonoFontFamily,
+                    fontSize = if (isCompact) 15.sp else 17.sp,
+                    lineHeight = if (isCompact) 19.sp else 22.sp,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("display_expression")
+                )
+            }
 
             Spacer(modifier = Modifier.height(2.dp))
 
-            Text(
-                text = result,
-                color = TealAccent,
-                fontFamily = MonoFontFamily,
-                fontSize = if (isCompact) 26.sp else 30.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
+            val isLongHp = result.length > 16
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("display_result")
-            )
+                    .then(if (isLongHp) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text(
+                    text = result,
+                    color = palette.secondaryAccent,
+                    fontFamily = MonoFontFamily,
+                    fontSize = when {
+                        result.length > 24 -> if (isCompact) 18.sp else 20.sp
+                        isCompact -> 26.sp
+                        else -> 30.sp
+                    },
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = if (isLongHp) TextOverflow.Visible else TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.testTag("display_result")
+                )
+            }
         }
     }
 }
@@ -662,11 +1020,12 @@ private fun CasioPillControlKey(
     isCompact: Boolean = false,
     onClick: () -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     val bgBrush = if (active) {
         Brush.verticalGradient(listOf(activeColor.copy(alpha = 0.35f), activeColor.copy(alpha = 0.18f)))
     } else {
         val sheen = (0.14f + glassOpacity * 0.35f).coerceAtMost(0.45f)
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = sheen), Color(0xFF0E2338)))
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = sheen), palette.keyBg))
     }
     Box(
         modifier = modifier
@@ -688,7 +1047,8 @@ private fun CasioPillControlKey(
             fontFamily = MonoFontFamily,
             fontWeight = FontWeight.Bold,
             fontSize = if (isCompact) 10.5.sp else 11.5.sp,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -702,6 +1062,7 @@ private fun CasioDPad(
     onUp: () -> Unit,
     onDown: () -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     val bgAlpha = (0.50f + glassOpacity * 0.5f).coerceAtMost(0.90f)
     val padSize = if (isCompact) 80.dp else 88.dp
     val btnSize = if (isCompact) 30.dp else 34.dp
@@ -709,14 +1070,14 @@ private fun CasioDPad(
     Box(
         modifier = Modifier
             .size(padSize)
-            .shadow(14.dp, CircleShape, ambientColor = CyanAccent, spotColor = TealAccent)
+            .shadow(14.dp, CircleShape, ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
             .clip(CircleShape)
             .background(
                 Brush.radialGradient(
-                    listOf(Color(0xFF163554).copy(alpha = bgAlpha), Color(0xFF071321))
+                    listOf(palette.keyBg.copy(alpha = bgAlpha), palette.canvasStart)
                 )
             )
-            .border(1.4.dp, CyanAccent.copy(alpha = 0.65f), CircleShape)
+            .border(1.4.dp, palette.primaryAccent.copy(alpha = 0.65f), CircleShape)
     ) {
         IconButton(
             onClick = onUp,
@@ -724,7 +1085,7 @@ private fun CasioDPad(
                 .align(Alignment.TopCenter)
                 .size(btnSize)
         ) {
-            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "السابق", tint = CyanAccent, modifier = Modifier.size(iconSize))
+            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "السابق", tint = palette.primaryAccent, modifier = Modifier.size(iconSize))
         }
         IconButton(
             onClick = onDown,
@@ -732,7 +1093,7 @@ private fun CasioDPad(
                 .align(Alignment.BottomCenter)
                 .size(btnSize)
         ) {
-            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "التالي", tint = CyanAccent, modifier = Modifier.size(iconSize))
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "التالي", tint = palette.primaryAccent, modifier = Modifier.size(iconSize))
         }
         IconButton(
             onClick = onLeft,
@@ -754,9 +1115,9 @@ private fun CasioDPad(
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(if (isCompact) 14.dp else 16.dp)
-                .shadow(8.dp, CircleShape, ambientColor = TealAccent, spotColor = TealAccent)
+                .shadow(8.dp, CircleShape, ambientColor = palette.secondaryAccent, spotColor = palette.secondaryAccent)
                 .clip(CircleShape)
-                .background(Brush.radialGradient(listOf(TealAccent, CyanAccent)))
+                .background(Brush.radialGradient(listOf(palette.secondaryAccent, palette.primaryAccent)))
         )
     }
 }
@@ -767,10 +1128,11 @@ private fun CasioMenuGrid(
     activeMode: CalcMode,
     onSelectMode: (CalcMode) -> Unit
 ) {
+    val palette = LocalGlassPalette.current
     GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity, cornerRadius = 24.dp) {
         Text(
-            text = "قائمة أوضاع كاسيو (MENU)",
-            color = CyanAccent,
+            text = "قائمة أوضاع كاسيو الاحترافية (20 وضعاً)",
+            color = palette.primaryAccent,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold
         )
@@ -788,18 +1150,32 @@ private fun CasioMenuGrid(
                         CalcMode.COMPLEX -> Icons.Filled.AllInclusive
                         CalcMode.PROGRAMMER -> Icons.Filled.Code
                         CalcMode.MATRICES -> Icons.Filled.GridView
-                        CalcMode.EQUATIONS -> Icons.Filled.ShowChart
+                        CalcMode.EQUATIONS -> Icons.Filled.Rule
                         CalcMode.CALCULUS -> Icons.Filled.Functions
+                        CalcMode.GRAPH -> Icons.Filled.ShowChart
+                        CalcMode.CAS -> Icons.Filled.AutoFixHigh
+                        CalcMode.STAT -> Icons.Filled.BarChart
+                        CalcMode.TABLE -> Icons.Filled.TableChart
+                        CalcMode.CONVERT -> Icons.Filled.SwapHoriz
+                        CalcMode.FINANCIAL -> Icons.Filled.AccountBalance
+                        CalcMode.PHOTO_SOLVE -> Icons.Filled.CameraAlt
+                        CalcMode.GRAPH_3D -> Icons.Filled.ViewInAr
+                        CalcMode.VECTORS -> Icons.Filled.NorthEast
+                        CalcMode.DIGITAL -> Icons.Filled.Memory
+                        CalcMode.NUMBER_THEORY -> Icons.Filled.Pin
+                        CalcMode.ODE -> Icons.Filled.Timeline
+                        CalcMode.FORMULAS -> Icons.Filled.MenuBook
+                        CalcMode.PDF_EXPORT -> Icons.Filled.PictureAsPdf
                     }
                     GlassKeySurface(
                         onClick = { onSelectMode(mode) },
                         opacity = glassOpacity,
-                        tint = if (selected) CyanAccent else KeyFnBg,
-                        borderColor = if (selected) CyanAccent else Color.White.copy(alpha = 0.22f),
+                        tint = if (selected) palette.primaryAccent else palette.keyBg,
+                        borderColor = if (selected) palette.primaryAccent else Color.White.copy(alpha = 0.22f),
                         cornerRadius = 18.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(68.dp)
+                            .height(66.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -810,32 +1186,33 @@ private fun CasioMenuGrid(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) CyanAccent else Color(0xFF0D243A))
-                                    .border(1.5.dp, CyanAccent, CircleShape),
+                                    .background(if (selected) palette.primaryAccent else palette.cardDark)
+                                    .border(1.5.dp, palette.primaryAccent, CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = null,
-                                    tint = if (selected) DarkCanvasStart else Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    tint = if (selected) palette.canvasStart else Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column {
                                 Text(
                                     text = "${mode.casioIndex}: ${mode.code}",
-                                    color = if (selected) CyanAccent else TextSecondary,
+                                    color = if (selected) palette.primaryAccent else TextSecondary,
                                     fontFamily = MonoFontFamily,
-                                    fontSize = 11.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = mode.titleAr,
                                     color = TextPrimary,
                                     style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -849,10 +1226,11 @@ private fun CasioMenuGrid(
 
 @Composable
 private fun BackToCompBanner(onBack: () -> Unit) {
+    val palette = LocalGlassPalette.current
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = CyanAccent.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f)),
+        color = palette.primaryAccent.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.5f)),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onBack)
@@ -864,7 +1242,7 @@ private fun BackToCompBanner(onBack: () -> Unit) {
         ) {
             Text(
                 text = "العودة إلى لوحة كاسيو العلمية (1: COMP)",
-                color = CyanAccent,
+                color = palette.primaryAccent,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -990,6 +1368,7 @@ private fun CasioStandardDeck(
         }
     }
 
+    val palette = LocalGlassPalette.current
     val rowGap = if (isCompact) 4.dp else 5.dp
     val legendHeight = if (isCompact) 12.dp else 13.dp
     val legendFont = if (isCompact) 9.sp else 9.5.sp
@@ -999,7 +1378,6 @@ private fun CasioStandardDeck(
             modifier = modifier,
             verticalArrangement = Arrangement.spacedBy(rowGap)
         ) {
-            // Crisp 5x4 Casio Scientific Function Deck proportional to screen height
             sciRows.forEach { row ->
                 Row(
                     modifier = Modifier
@@ -1047,12 +1425,12 @@ private fun CasioStandardDeck(
                                 opacity = glassOpacity,
                                 cornerRadius = 13.dp,
                                 tint = when {
-                                    spec.id == "STO" && isStoreMode -> CyanAccent
-                                    spec.id == "HYP" && isHyp -> TealAccent
+                                    spec.id == "STO" && isStoreMode -> palette.primaryAccent
+                                    spec.id == "HYP" && isHyp -> palette.secondaryAccent
                                     else -> Color.Transparent
                                 },
                                 borderColor = when {
-                                    isActiveToggle -> CyanAccent
+                                    isActiveToggle -> palette.primaryAccent
                                     isShift && spec.shiftLabel.isNotEmpty() -> CasioShiftGold.copy(alpha = 0.75f)
                                     (isAlpha || isStoreMode) && spec.alphaLabel.isNotEmpty() -> CasioAlphaPink.copy(alpha = 0.75f)
                                     else -> Color.White.copy(alpha = 0.28f)
@@ -1078,7 +1456,6 @@ private fun CasioStandardDeck(
 
             Spacer(modifier = Modifier.height(if (isCompact) 1.dp else 2.dp))
 
-            // Casio 5x4 Lower Numeric & Operator Pad
             mainRows.forEach { row ->
                 Row(
                     modifier = Modifier
@@ -1156,13 +1533,13 @@ private fun CasioStandardDeck(
                                 tint = when {
                                     isDel -> CasioDelAmber
                                     isAc -> CasioAcCoral
-                                    isOp -> CyanAccent
+                                    isOp -> palette.primaryAccent
                                     else -> Color.Transparent
                                 },
                                 borderColor = when {
                                     isDel -> CasioDelAmber.copy(alpha = 0.65f)
                                     isAc -> CasioAcCoral.copy(alpha = 0.65f)
-                                    isOp -> CyanAccent.copy(alpha = 0.55f)
+                                    isOp -> palette.primaryAccent.copy(alpha = 0.55f)
                                     else -> Color.White.copy(alpha = 0.24f)
                                 },
                                 modifier = Modifier
@@ -1173,10 +1550,10 @@ private fun CasioStandardDeck(
                                 Text(
                                     text = key,
                                     color = when {
-                                        isEqual -> DarkCanvasStart
+                                        isEqual -> palette.canvasStart
                                         isDel -> CasioDelAmber
                                         isAc -> CasioAcCoral
-                                        isOp -> CyanAccent
+                                        isOp -> palette.primaryAccent
                                         else -> Color.White
                                     },
                                     fontFamily = MonoFontFamily,

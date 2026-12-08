@@ -248,7 +248,11 @@ fun HistoryScreen(
                     putExtra(Intent.EXTRA_TEXT, json)
                     type = "application/json"
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل (JSON)"))
+                runCatching {
+                    context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل (JSON)"))
+                }.onFailure {
+                    statusBanner = "لا يوجد تطبيق متاح لمشاركة الملف"
+                }
             }
             HistoryActionPill(
                 label = "تصدير CSV",
@@ -261,7 +265,20 @@ fun HistoryScreen(
                     putExtra(Intent.EXTRA_TEXT, csv)
                     type = "text/csv"
                 }
-                context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل (CSV)"))
+                runCatching {
+                    context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل (CSV)"))
+                }.onFailure {
+                    statusBanner = "لا يوجد تطبيق متاح لمشاركة الملف"
+                }
+            }
+            HistoryActionPill(
+                label = "تصدير PDF",
+                icon = Icons.Filled.PictureAsPdf,
+                glassOpacity = glassOpacity,
+                accent = CyanAccent,
+                modifier = Modifier.weight(1f).testTag("export_pdf_button")
+            ) {
+                viewModel.openPdfExportFromHistory()
             }
             HistoryActionPill(
                 label = "استيراد",
@@ -426,7 +443,7 @@ private fun HistoryRecordCard(
             }
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.Delete,

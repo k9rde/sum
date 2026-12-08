@@ -4,9 +4,11 @@ import kotlin.math.*
 
 data class ComplexNumber(val real: Double, val imag: Double) {
     fun format(places: Int = 4): String {
-        val r = ScientificMathEngine.formatResult(real, places)
-        val i = ScientificMathEngine.formatResult(abs(imag), places)
-        return if (imag >= 0) "$r + ${i}i" else "$r − ${i}i"
+        val cleanR = if (abs(real) < 1e-12) 0.0 else real
+        val cleanI = if (abs(imag) < 1e-12) 0.0 else imag
+        val r = ScientificMathEngine.formatResult(cleanR, places)
+        val i = ScientificMathEngine.formatResult(abs(cleanI), places)
+        return if (cleanI >= 0) "$r + ${i}i" else "$r − ${i}i"
     }
 
     override fun toString(): String = format(4)

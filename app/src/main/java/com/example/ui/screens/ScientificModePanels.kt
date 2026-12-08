@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -40,6 +42,7 @@ fun GlassInputField(
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text
 ) {
+    val palette = LocalGlassPalette.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -52,30 +55,33 @@ fun GlassInputField(
             color = TextPrimary
         ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = CyanAccent,
+            focusedBorderColor = palette.primaryAccent,
             unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
-            focusedLabelColor = CyanAccent,
+            focusedLabelColor = palette.primaryAccent,
             unfocusedLabelColor = TextSecondary,
             focusedContainerColor = Color.White.copy(alpha = 0.05f),
             unfocusedContainerColor = Color.White.copy(alpha = 0.03f),
-            cursorColor = CyanAccent
+            cursorColor = palette.primaryAccent
         ),
         modifier = modifier
     )
 }
 
 @Composable
-private fun SegmentPillRow(
+fun SegmentPillRow(
     items: List<Pair<String, String>>,
     selectedKey: String,
     onSelect: (String) -> Unit
 ) {
+    val palette = LocalGlassPalette.current
+    val useScroll = items.size > 4
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.05f))
             .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(18.dp))
+            .then(if (useScroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -83,22 +89,22 @@ private fun SegmentPillRow(
             val selected = key == selectedKey
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .then(if (useScroll) Modifier else Modifier.weight(1f))
                     .heightIn(min = 40.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(if (selected) CyanAccent.copy(alpha = 0.22f) else Color.Transparent)
+                    .background(if (selected) palette.primaryAccent.copy(alpha = 0.22f) else Color.Transparent)
                     .border(
                         1.dp,
-                        if (selected) CyanAccent.copy(alpha = 0.65f) else Color.Transparent,
+                        if (selected) palette.primaryAccent.copy(alpha = 0.65f) else Color.Transparent,
                         RoundedCornerShape(14.dp)
                     )
                     .clickable { onSelect(key) }
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = if (useScroll) 12.dp else 6.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    color = if (selected) CyanAccent else TextSecondary,
+                    color = if (selected) palette.primaryAccent else TextSecondary,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1
@@ -122,6 +128,7 @@ fun CalculusPanel(
     var pointX by remember { mutableStateOf("1") }
     var sumStart by remember { mutableStateOf("1") }
     var sumEnd by remember { mutableStateOf("10") }
+    var inputError by remember { mutableStateOf<String?>(null) }
 
     GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
         SegmentPillRow(
@@ -131,7 +138,10 @@ fun CalculusPanel(
                 "sum" to "المجموع Σ"
             ),
             selectedKey = subMode,
-            onSelect = { subMode = it }
+            onSelect = {
+                subMode = it
+                inputError = null
+            }
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -148,7 +158,10 @@ fun CalculusPanel(
                     shape = RoundedCornerShape(12.dp),
                     color = Color.White.copy(alpha = 0.06f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier.clickable { funcStr = preset }
+                    modifier = Modifier.clickable {
+                        funcStr = preset
+                        inputError = null
+                    }
                 ) {
                     Text(
                         text = preset,
@@ -165,7 +178,10 @@ fun CalculusPanel(
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             GlassInputField(
                 value = funcStr,
-                onValueChange = { funcStr = it },
+                onValueChange = {
+                    funcStr = it
+                    inputError = null
+                },
                 label = "f(x)",
                 modifier = Modifier.fillMaxWidth()
             )
@@ -176,16 +192,14 @@ fun CalculusPanel(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassInputField(
                             value = lowerA,
-                            onValueChange = { lowerA = it },
+                            onValueChange = { lowerA = it; inputError = null },
                             label = "الحد السفلي a",
-                            keyboardType = KeyboardType.Decimal,
                             modifier = Modifier.weight(1f)
                         )
                         GlassInputField(
                             value = upperB,
-                            onValueChange = { upperB = it },
+                            onValueChange = { upperB = it; inputError = null },
                             label = "الحد العلوي b",
-                            keyboardType = KeyboardType.Decimal,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -193,9 +207,8 @@ fun CalculusPanel(
                 "derivative" -> {
                     GlassInputField(
                         value = pointX,
-                        onValueChange = { pointX = it },
+                        onValueChange = { pointX = it; inputError = null },
                         label = "قيمة x",
-                        keyboardType = KeyboardType.Decimal,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -203,14 +216,14 @@ fun CalculusPanel(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GlassInputField(
                             value = sumStart,
-                            onValueChange = { sumStart = it },
+                            onValueChange = { sumStart = it; inputError = null },
                             label = "البداية (n₁)",
                             keyboardType = KeyboardType.Number,
                             modifier = Modifier.weight(1f)
                         )
                         GlassInputField(
                             value = sumEnd,
-                            onValueChange = { sumEnd = it },
+                            onValueChange = { sumEnd = it; inputError = null },
                             label = "النهاية (n₂)",
                             keyboardType = KeyboardType.Number,
                             modifier = Modifier.weight(1f)
@@ -218,6 +231,15 @@ fun CalculusPanel(
                     }
                 }
             }
+        }
+
+        if (inputError != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = inputError ?: "",
+                color = KeyDangerText,
+                style = MaterialTheme.typography.labelMedium
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -231,24 +253,49 @@ fun CalculusPanel(
             icon = Icons.Filled.Functions,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
+                inputError = null
                 when (subMode) {
                     "integral" -> {
-                        val a = lowerA.toDoubleOrNull() ?: 0.0
-                        val b = upperB.toDoubleOrNull() ?: 1.0
+                        val a = ScientificMathEngine.evaluateDouble(lowerA, angleUnit)
+                        val b = ScientificMathEngine.evaluateDouble(upperB, angleUnit)
+                        if (funcStr.isBlank() || a == null || b == null || a.isNaN() || b.isNaN()) {
+                            inputError = "تأكد من صحة الدالة والحدود (يدعم π و e)"
+                            return@GlowingGradientButton
+                        }
                         val v = CalculusEngine.definiteIntegral(funcStr, a, b, 1000, angleUnit)
+                        if (v.isNaN() || v.isInfinite()) {
+                            inputError = "صيغة الدالة غير صالحة أو غير معرفة في الفترة"
+                            return@GlowingGradientButton
+                        }
                         val res = ScientificMathEngine.formatResult(v, decimalPlaces)
-                        onResult("∫($funcStr)dx [$a..$b]", res, "التكامل")
+                        onResult("∫($funcStr)dx [$lowerA..$upperB]", res, "التكامل")
                     }
                     "derivative" -> {
-                        val x = pointX.toDoubleOrNull() ?: 0.0
+                        val x = ScientificMathEngine.evaluateDouble(pointX, angleUnit)
+                        if (funcStr.isBlank() || x == null || x.isNaN()) {
+                            inputError = "تأكد من صحة الدالة وقيمة x"
+                            return@GlowingGradientButton
+                        }
                         val v = CalculusEngine.numericalDerivative(funcStr, x, 1e-5, angleUnit)
+                        if (v.isNaN() || v.isInfinite()) {
+                            inputError = "صيغة الدالة غير صالحة عند x = $pointX"
+                            return@GlowingGradientButton
+                        }
                         val res = ScientificMathEngine.formatResult(v, decimalPlaces)
-                        onResult("d/dx($funcStr) | x=$x", res, "التفاضل")
+                        onResult("d/dx($funcStr) | x=$pointX", res, "التفاضل")
                     }
                     else -> {
-                        val s = sumStart.toIntOrNull() ?: 1
-                        val e = sumEnd.toIntOrNull() ?: 10
+                        val s = sumStart.trim().toIntOrNull()
+                        val e = sumEnd.trim().toIntOrNull()
+                        if (funcStr.isBlank() || s == null || e == null || e < s || (e - s) > 100_000) {
+                            inputError = "تأكد من قيم n₁ ≤ n₂ الصحيحة (بحد أقصى 100,000)"
+                            return@GlowingGradientButton
+                        }
                         val v = CalculusEngine.summation(funcStr, s, e, angleUnit)
+                        if (v.isNaN() || v.isInfinite()) {
+                            inputError = "صيغة الدالة غير صالحة للمجموع"
+                            return@GlowingGradientButton
+                        }
                         val res = ScientificMathEngine.formatResult(v, decimalPlaces)
                         onResult("Σ($funcStr) [$s..$e]", res, "المجموع")
                     }
@@ -264,16 +311,15 @@ fun EquationsPanel(
     decimalPlaces: Int,
     onResult: (String, String, String) -> Unit
 ) {
-    var eqType by remember { mutableStateOf("quad") } // quad, cubic, 2x2, 3x3
-    // Quad & Cubic
+    val palette = LocalGlassPalette.current
+    var eqType by remember { mutableStateOf("quad") } // quad, cubic, 2x2, 3x3, 4x4, ineq
     var a by remember { mutableStateOf("1") }
     var b by remember { mutableStateOf("-3") }
     var c by remember { mutableStateOf("2") }
     var d by remember { mutableStateOf("0") }
+    var ineqOp by remember { mutableStateOf(">") }
 
-    // 2x2
     val sys2 = remember { mutableStateListOf("2", "1", "5", "1", "-1", "1") }
-    // 3x3
     val sys3 = remember {
         mutableStateListOf(
             "2", "1", "-1", "8",
@@ -281,7 +327,16 @@ fun EquationsPanel(
             "-2", "1", "2", "-3"
         )
     }
-    var solutions by remember { mutableStateOf<List<String>>(emptyList()) }
+    val sys4 = remember {
+        mutableStateListOf(
+            "1", "1", "1", "1", "10",
+            "2", "-1", "1", "0", "3",
+            "0", "3", "-1", "1", "7",
+            "1", "0", "1", "-2", "-4"
+        )
+    }
+    var solutionResult by remember { mutableStateOf<EquationSolution?>(null) }
+    var showSteps by remember { mutableStateOf(true) }
 
     GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
         SegmentPillRow(
@@ -289,12 +344,14 @@ fun EquationsPanel(
                 "quad" to "تربيعية",
                 "cubic" to "تكعيبية",
                 "2x2" to "نظام 2×2",
-                "3x3" to "نظام 3×3"
+                "3x3" to "نظام 3×3",
+                "4x4" to "نظام 4×4",
+                "ineq" to "متباينات"
             ),
             selectedKey = eqType,
             onSelect = {
                 eqType = it
-                solutions = emptyList()
+                solutionResult = null
             }
         )
 
@@ -305,7 +362,7 @@ fun EquationsPanel(
                 "quad" -> {
                     Text(
                         text = "ax² + bx + c = 0",
-                        color = TealAccent,
+                        color = palette.secondaryAccent,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -315,10 +372,46 @@ fun EquationsPanel(
                         GlassInputField(c, { c = it }, "c", Modifier.weight(1f), KeyboardType.Decimal)
                     }
                 }
+                "ineq" -> {
+                    Text(
+                        text = "ax² + bx + c $ineqOp 0",
+                        color = palette.secondaryAccent,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(">", ">=", "<", "<=").forEach { op ->
+                            val sel = ineqOp == op
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sel) palette.primaryAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(1.dp, if (sel) palette.primaryAccent else Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { ineqOp = op }
+                            ) {
+                                Text(
+                                    text = op,
+                                    color = if (sel) palette.primaryAccent else TextPrimary,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassInputField(a, { a = it }, "a", Modifier.weight(1f), KeyboardType.Decimal)
+                        GlassInputField(b, { b = it }, "b", Modifier.weight(1f), KeyboardType.Decimal)
+                        GlassInputField(c, { c = it }, "c", Modifier.weight(1f), KeyboardType.Decimal)
+                    }
+                }
                 "cubic" -> {
                     Text(
                         text = "ax³ + bx² + cx + d = 0",
-                        color = TealAccent,
+                        color = palette.secondaryAccent,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -332,7 +425,7 @@ fun EquationsPanel(
                 "2x2" -> {
                     Text(
                         text = "a₁x + b₁y = c₁  |  a₂x + b₂y = c₂",
-                        color = TealAccent,
+                        color = palette.secondaryAccent,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -348,7 +441,7 @@ fun EquationsPanel(
                 "3x3" -> {
                     Text(
                         text = "ax + by + cz = d",
-                        color = TealAccent,
+                        color = palette.secondaryAccent,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -362,31 +455,61 @@ fun EquationsPanel(
                         if (r < 2) Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
+                else -> {
+                    Text(
+                        text = "a₁x₁ + b₁x₂ + c₁x₃ + d₁x₄ = e₁",
+                        color = palette.secondaryAccent,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    for (r in 0..3) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val labels = listOf("a", "b", "c", "d", "=")
+                            for (col in 0..4) {
+                                val idx = r * 5 + col
+                                GlassMatrixCell(
+                                    value = sys4[idx],
+                                    onValueChange = { sys4[idx] = it },
+                                    coordLabel = "${labels[col]}${r + 1}",
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        if (r < 3) Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
         GlowingGradientButton(
-            text = "حل المعادلة",
+            text = if (eqType == "ineq") "حل المتباينة مع الخطوات" else "حل المعادلة مع الخطوات",
             icon = Icons.Filled.ShowChart,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
-                val resList = when (eqType) {
-                    "quad" -> EquationSolver.solveQuadratic(
+                val solved = when (eqType) {
+                    "quad" -> EquationSolver.solveQuadraticDetailed(
                         a.toDoubleOrNull() ?: 0.0,
                         b.toDoubleOrNull() ?: 0.0,
                         c.toDoubleOrNull() ?: 0.0,
                         decimalPlaces
                     )
-                    "cubic" -> EquationSolver.solveCubic(
+                    "ineq" -> EquationSolver.solveQuadraticInequality(
+                        a.toDoubleOrNull() ?: 0.0,
+                        b.toDoubleOrNull() ?: 0.0,
+                        c.toDoubleOrNull() ?: 0.0,
+                        ineqOp,
+                        decimalPlaces
+                    )
+                    "cubic" -> EquationSolver.solveCubicDetailed(
                         a.toDoubleOrNull() ?: 0.0,
                         b.toDoubleOrNull() ?: 0.0,
                         c.toDoubleOrNull() ?: 0.0,
                         d.toDoubleOrNull() ?: 0.0,
                         decimalPlaces
                     )
-                    "2x2" -> EquationSolver.solve2x2(
+                    "2x2" -> EquationSolver.solve2x2Detailed(
                         sys2[0].toDoubleOrNull() ?: 0.0,
                         sys2[1].toDoubleOrNull() ?: 0.0,
                         sys2[2].toDoubleOrNull() ?: 0.0,
@@ -395,28 +518,32 @@ fun EquationsPanel(
                         sys2[5].toDoubleOrNull() ?: 0.0,
                         decimalPlaces
                     )
-                    else -> {
+                    "3x3" -> {
                         val m = Array(3) { r -> DoubleArray(4) { col -> sys3[r * 4 + col].toDoubleOrNull() ?: 0.0 } }
-                        EquationSolver.solve3x3(m, decimalPlaces)
+                        EquationSolver.solve3x3Detailed(m, decimalPlaces)
+                    }
+                    else -> {
+                        val m = Array(4) { r -> DoubleArray(5) { col -> sys4[r * 5 + col].toDoubleOrNull() ?: 0.0 } }
+                        EquationSolver.solve4x4Detailed(m, decimalPlaces)
                     }
                 }
-                solutions = resList
-                onResult("حل معادلة ($eqType)", resList.joinToString(" ، "), "المعادلات")
+                solutionResult = solved
+                onResult("حل ($eqType)", solved.solutions.joinToString(" ، "), "المعادلات")
             }
         )
 
-        if (solutions.isNotEmpty()) {
+        solutionResult?.let { solObj ->
             Spacer(modifier = Modifier.height(12.dp))
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(CyanAccent.copy(alpha = 0.08f))
-                    .border(1.dp, CyanAccent.copy(alpha = 0.3f), RoundedCornerShape(16.dp))
+                    .background(palette.primaryAccent.copy(alpha = 0.08f))
+                    .border(1.dp, palette.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                solutions.forEach { sol ->
+                solObj.solutions.forEach { sol ->
                     Text(
                         text = sol,
                         color = TextPrimary,
@@ -424,6 +551,52 @@ fun EquationsPanel(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
+            }
+
+            if (solObj.steps.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .clickable { showSteps = !showSteps }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (showSteps) "إخفاء خطوات الحل التفصيلية" else "عرض خطوات الحل التفصيلية (${solObj.steps.size})",
+                        color = palette.secondaryAccent,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = if (showSteps) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = palette.secondaryAccent
+                    )
+                }
+                if (showSteps) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        solObj.steps.forEachIndexed { idx, step ->
+                            Text(
+                                text = "${idx + 1}. $step",
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -488,11 +661,10 @@ fun MatricesPanel(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (c in 0 until size) {
                         val idx = r * 4 + c
-                        GlassInputField(
+                        GlassMatrixCell(
                             value = cellsA[idx],
                             onValueChange = { cellsA[idx] = it },
-                            label = "${r + 1},${c + 1}",
-                            keyboardType = KeyboardType.Decimal,
+                            coordLabel = "${r + 1},${c + 1}",
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -524,11 +696,10 @@ fun MatricesPanel(
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (c in 0 until size) {
                             val idx = r * 4 + c
-                            GlassInputField(
+                            GlassMatrixCell(
                                 value = cellsB[idx],
                                 onValueChange = { cellsB[idx] = it },
-                                label = "${r + 1},${c + 1}",
-                                keyboardType = KeyboardType.Decimal,
+                                coordLabel = "${r + 1},${c + 1}",
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -592,6 +763,46 @@ fun MatricesPanel(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun GlassMatrixCell(
+    value: String,
+    onValueChange: (String) -> Unit,
+    coordLabel: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = coordLabel,
+            color = TextMuted,
+            fontFamily = MonoFontFamily,
+            fontSize = 9.sp
+        )
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            cursorBrush = SolidColor(CyanAccent),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                fontFamily = MonoFontFamily,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -713,7 +924,8 @@ fun ComplexPanel(
 fun ProgrammerPanel(
     glassOpacity: Float,
     hapticEnabled: Boolean,
-    onResult: (String, String, String) -> Unit
+    onResult: (String, String, String) -> Unit,
+    onOpenDigitalConverter: () -> Unit = {}
 ) {
     val haptics = LocalHapticFeedback.current
     var activeBase by remember { mutableIntStateOf(10) } // 10, 16, 8, 2
@@ -806,10 +1018,63 @@ fun ProgrammerPanel(
                             color = if (isSelected) TextPrimary else TextSecondary,
                             fontFamily = MonoFontFamily,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            fontSize = 14.sp,
-                            textAlign = TextAlign.End
+                            fontSize = if (base == 2) 12.sp else 14.sp,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.weight(1f).padding(start = 10.dp)
                         )
                     }
+                }
+            }
+
+            // BIN -> HEX 4-bit nibble breakdown + shortcut to comprehensive Digital/K-Map panel
+            val rawBin = java.lang.Long.toBinaryString(currentVal)
+            val nibbles = DigitalRadixEngine.binaryToHexNibbles(rawBin)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        nibbles.takeLast(6).forEach { grp ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = CyanAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.3f))
+                            ) {
+                                Text(
+                                    text = "${grp.bits}→${grp.digit}",
+                                    color = CyanAccent,
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 10.5.sp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = TealAccent.copy(alpha = 0.2f),
+                    border = BorderStroke(1.dp, TealAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier.clickable(onClick = onOpenDigitalConverter)
+                ) {
+                    Text(
+                        text = "تحويل شامل / K-Map",
+                        color = TealAccent,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
                 }
             }
         }

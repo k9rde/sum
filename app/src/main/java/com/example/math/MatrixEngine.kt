@@ -46,6 +46,9 @@ object MatrixEngine {
     }
 
     fun determinant(matrix: Array<DoubleArray>): Double {
+        if (matrix.isEmpty() || matrix.any { it.size != matrix.size }) {
+            throw IllegalArgumentException("يجب أن تكون المصفوفة مربعة غير فارغة")
+        }
         val n = matrix.size
         if (n == 1) return matrix[0][0]
         if (n == 2) return matrix[0][0] * matrix[1][1] - matrix[0][1] * matrix[1][0]
@@ -72,6 +75,9 @@ object MatrixEngine {
     }
 
     fun inverse(matrix: Array<DoubleArray>): Array<DoubleArray> {
+        if (matrix.isEmpty() || matrix.any { it.size != matrix.size }) {
+            throw IllegalArgumentException("يجب أن تكون المصفوفة مربعة غير فارغة")
+        }
         val n = matrix.size
         val det = determinant(matrix)
         if (abs(det) < 1e-12) throw IllegalArgumentException("المصفوفة ليس لها معكوس (المحدد = 0)")
