@@ -31,8 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.math.ScientificMathEngine
+import com.example.service.FloatingCalculatorService
 import com.example.ui.CalcMode
 import com.example.ui.CalculatorViewModel
 import com.example.ui.components.GlassCard
@@ -81,14 +81,15 @@ fun CalculatorScreen(
     val isStoreMode by viewModel.isStoreMode.collectAsState()
     val fractionState by viewModel.fractionState.collectAsState()
     val showFloatingMiniCalc by viewModel.showFloatingMiniCalc.collectAsState()
+    val systemFloatingActive by FloatingCalculatorService.isRunning.collectAsState()
+    val context = LocalContext.current
 
     var showMenuGrid by remember { mutableStateOf(false) }
     var showVarsSheet by remember { mutableStateOf(false) }
     val variables by viewModel.variables.collectAsState()
 
-    val haptics = LocalHapticFeedback.current
     fun tap() {
-        if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        viewModel.triggerKeyFeedback()
     }
 
     BackHandler(enabled = showMenuGrid || calcMode != CalcMode.STANDARD) {
@@ -253,15 +254,23 @@ fun CalculatorScreen(
                             }
                         }
 
+                        val isFloatingOn = showFloatingMiniCalc || systemFloatingActive
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .background(if (showFloatingMiniCalc) palette.secondaryAccent.copy(alpha = 0.25f) else palette.keyBg)
-                                .border(1.5.dp, if (showFloatingMiniCalc) palette.secondaryAccent else Color.White.copy(alpha = 0.28f), CircleShape)
+                                .background(if (isFloatingOn) palette.secondaryAccent.copy(alpha = 0.25f) else palette.keyBg)
+                                .border(1.5.dp, if (isFloatingOn) palette.secondaryAccent else Color.White.copy(alpha = 0.28f), CircleShape)
                                 .clickable {
                                     tap()
-                                    viewModel.toggleFloatingMiniCalc()
+                                    if (systemFloatingActive) {
+                                        FloatingCalculatorService.stop(context)
+                                    } else if (FloatingCalculatorService.canDrawOverlays(context)) {
+                                        viewModel.toggleFloatingMiniCalc(false)
+                                        FloatingCalculatorService.start(context)
+                                    } else {
+                                        viewModel.toggleFloatingMiniCalc()
+                                    }
                                 }
                                 .testTag("top_floating_mini_button"),
                             contentAlignment = Alignment.Center
@@ -269,7 +278,7 @@ fun CalculatorScreen(
                             Icon(
                                 imageVector = Icons.Filled.PictureInPictureAlt,
                                 contentDescription = "حاسبة مصغرة عائمة",
-                                tint = if (showFloatingMiniCalc) palette.secondaryAccent else Color.White,
+                                tint = if (isFloatingOn) palette.secondaryAccent else Color.White,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -567,6 +576,7 @@ fun CalculatorScreen(
                                 ProgrammerPanel(
                                     glassOpacity = glassOpacity,
                                     hapticEnabled = hapticEnabled,
+                                    onTapFeedback = { tap() },
                                     onResult = { expr, res, label -> viewModel.updateResultAndSave(expr, res, label) },
                                     onOpenDigitalConverter = {
                                         tap()

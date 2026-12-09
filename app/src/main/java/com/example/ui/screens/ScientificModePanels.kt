@@ -923,11 +923,11 @@ fun ComplexPanel(
 @Composable
 fun ProgrammerPanel(
     glassOpacity: Float,
-    hapticEnabled: Boolean,
+    hapticEnabled: Boolean = true,
+    onTapFeedback: () -> Unit = {},
     onResult: (String, String, String) -> Unit,
     onOpenDigitalConverter: () -> Unit = {}
 ) {
-    val haptics = LocalHapticFeedback.current
     var activeBase by remember { mutableIntStateOf(10) } // 10, 16, 8, 2
     var inputText by remember { mutableStateOf("255") }
     var pendingOp by remember { mutableStateOf<String?>(null) }
@@ -936,7 +936,7 @@ fun ProgrammerPanel(
     val currentVal = BaseNEngine.parse(inputText, activeBase) ?: 0L
 
     fun tapKey(ch: String) {
-        if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onTapFeedback()
         val base = if (inputText == "0") "" else inputText
         val next = base + ch
         if (BaseNEngine.parse(next, activeBase) != null) {
@@ -945,7 +945,7 @@ fun ProgrammerPanel(
     }
 
     fun applyBitwiseOp(op: String) {
-        if (hapticEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        onTapFeedback()
         when (op) {
             "NOT" -> {
                 val res = BaseNEngine.bitwiseNot(currentVal)

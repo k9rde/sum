@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.audio.KeySoundType
 import com.example.ui.theme.GlassThemePreset
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
@@ -25,6 +26,20 @@ class CalculatorPreferences(context: Context) {
 
     private val _hapticEnabled = MutableStateFlow(prefs.getBoolean("haptic_enabled", true))
     val hapticEnabled: StateFlow<Boolean> = _hapticEnabled.asStateFlow()
+
+    private val _hapticIntensity = MutableStateFlow(prefs.getFloat("haptic_intensity", 0.70f))
+    val hapticIntensity: StateFlow<Float> = _hapticIntensity.asStateFlow()
+
+    private val _soundEnabled = MutableStateFlow(prefs.getBoolean("sound_enabled", true))
+    val soundEnabled: StateFlow<Boolean> = _soundEnabled.asStateFlow()
+
+    private val _soundTypeId = MutableStateFlow(
+        prefs.getString("sound_type_id", KeySoundType.IPHONE_TOCK.id) ?: KeySoundType.IPHONE_TOCK.id
+    )
+    val soundTypeId: StateFlow<String> = _soundTypeId.asStateFlow()
+
+    private val _soundVolume = MutableStateFlow(prefs.getFloat("sound_volume", 0.85f))
+    val soundVolume: StateFlow<Float> = _soundVolume.asStateFlow()
 
     private val _themePreset = MutableStateFlow(
         GlassThemePreset.fromId(prefs.getString("theme_preset", GlassThemePreset.CYAN_DARK.id))
@@ -63,6 +78,28 @@ class CalculatorPreferences(context: Context) {
     fun setHapticEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("haptic_enabled", enabled).apply()
         _hapticEnabled.value = enabled
+    }
+
+    fun setHapticIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.15f, 1.0f)
+        prefs.edit().putFloat("haptic_intensity", clamped).apply()
+        _hapticIntensity.value = clamped
+    }
+
+    fun setSoundEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("sound_enabled", enabled).apply()
+        _soundEnabled.value = enabled
+    }
+
+    fun setSoundType(type: KeySoundType) {
+        prefs.edit().putString("sound_type_id", type.id).apply()
+        _soundTypeId.value = type.id
+    }
+
+    fun setSoundVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.10f, 1.0f)
+        prefs.edit().putFloat("sound_volume", clamped).apply()
+        _soundVolume.value = clamped
     }
 
     fun setThemePreset(preset: GlassThemePreset) {
@@ -114,6 +151,10 @@ class CalculatorPreferences(context: Context) {
         setAngleUnit("DEG")
         setDecimalPlaces(6)
         setHapticEnabled(true)
+        setHapticIntensity(0.70f)
+        setSoundEnabled(true)
+        setSoundType(KeySoundType.IPHONE_TOCK)
+        setSoundVolume(0.85f)
         setThemePreset(GlassThemePreset.CYAN_DARK)
         setHighPrecisionEnabled(false)
         setHighPrecisionDigits(50)

@@ -258,7 +258,8 @@ fun LiquidGlassSlider(
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     steps: Int = 0,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null
 ) {
     val palette = LocalGlassPalette.current
     val fraction = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
@@ -286,10 +287,14 @@ fun LiquidGlassSlider(
                 .pointerInput(valueRange, steps) {
                     detectTapGestures { offset ->
                         snapAndEmit(offset.x / trackWidthPx)
+                        onValueChangeFinished?.invoke()
                     }
                 }
                 .pointerInput(valueRange, steps) {
-                    detectHorizontalDragGestures { change, _ ->
+                    detectHorizontalDragGestures(
+                        onDragEnd = { onValueChangeFinished?.invoke() },
+                        onDragCancel = { onValueChangeFinished?.invoke() }
+                    ) { change, _ ->
                         change.consume()
                         snapAndEmit(change.position.x / trackWidthPx)
                     }

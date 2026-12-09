@@ -7,6 +7,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.PhotoMathSolver
 import com.example.ai.PhotoMathUiState
+import com.example.audio.KeySoundType
+import com.example.audio.SoundAndHapticManager
 import com.example.data.CalculationRecord
 import com.example.data.CalculatorPreferences
 import com.example.data.CustomMacro
@@ -48,11 +50,16 @@ enum class CalcMode(val casioIndex: Int, val code: String, val titleAr: String) 
 
 class CalculatorViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = CalculatorPreferences(application)
+    private val soundAndHaptic = SoundAndHapticManager.get(application)
 
     val glassOpacity: StateFlow<Float> = prefs.glassOpacity
     val angleUnit: StateFlow<String> = prefs.angleUnit
     val decimalPlaces: StateFlow<Int> = prefs.decimalPlaces
     val hapticEnabled: StateFlow<Boolean> = prefs.hapticEnabled
+    val hapticIntensity: StateFlow<Float> = prefs.hapticIntensity
+    val soundEnabled: StateFlow<Boolean> = prefs.soundEnabled
+    val soundTypeId: StateFlow<String> = prefs.soundTypeId
+    val soundVolume: StateFlow<Float> = prefs.soundVolume
     val themePreset: StateFlow<GlassThemePreset> = prefs.themePreset
     val highPrecisionEnabled: StateFlow<Boolean> = prefs.highPrecisionEnabled
     val highPrecisionDigits: StateFlow<Int> = prefs.highPrecisionDigits
@@ -443,7 +450,38 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         prefs.setDecimalPlaces(places)
         updateLivePreview(_expression.value)
     }
-    fun setHapticEnabled(enabled: Boolean) = prefs.setHapticEnabled(enabled)
+    fun setHapticEnabled(enabled: Boolean) {
+        prefs.setHapticEnabled(enabled)
+        if (enabled) soundAndHaptic.triggerVibration(true, hapticIntensity.value)
+    }
+    fun setHapticIntensity(intensity: Float) = prefs.setHapticIntensity(intensity)
+    fun previewHaptic() = soundAndHaptic.triggerVibration(true, hapticIntensity.value)
+
+    fun setSoundEnabled(enabled: Boolean) {
+        prefs.setSoundEnabled(enabled)
+        if (enabled) {
+            soundAndHaptic.playKeySound(true, KeySoundType.fromId(soundTypeId.value), soundVolume.value)
+        }
+    }
+    fun setSoundType(type: KeySoundType) {
+        prefs.setSoundType(type)
+        soundAndHaptic.playKeySound(true, type, soundVolume.value)
+    }
+    fun setSoundVolume(volume: Float) = prefs.setSoundVolume(volume)
+    fun previewCurrentSound() {
+        soundAndHaptic.playKeySound(true, KeySoundType.fromId(soundTypeId.value), soundVolume.value)
+    }
+
+    fun triggerKeyFeedback() {
+        soundAndHaptic.triggerFeedback(
+            hapticEnabled = hapticEnabled.value,
+            hapticIntensity = hapticIntensity.value,
+            soundEnabled = soundEnabled.value,
+            soundType = KeySoundType.fromId(soundTypeId.value),
+            soundVolume = soundVolume.value
+        )
+    }
+
     fun setThemePreset(preset: GlassThemePreset) = prefs.setThemePreset(preset)
     fun setHighPrecisionEnabled(enabled: Boolean) {
         prefs.setHighPrecisionEnabled(enabled)

@@ -21,13 +21,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.BuildConfig
+import com.example.audio.KeySoundType
+import com.example.service.FloatingCalculatorService
 import com.example.ui.CalculatorViewModel
 import com.example.ui.components.DeveloperContactCard
 import com.example.ui.components.GlassCard
@@ -43,17 +50,42 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     viewModel: CalculatorViewModel
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val palette = LocalGlassPalette.current
     val glassOpacity by viewModel.glassOpacity.collectAsState()
     val angleUnit by viewModel.angleUnit.collectAsState()
     val decimalPlaces by viewModel.decimalPlaces.collectAsState()
     val hapticEnabled by viewModel.hapticEnabled.collectAsState()
+    val hapticIntensity by viewModel.hapticIntensity.collectAsState()
+    val soundEnabled by viewModel.soundEnabled.collectAsState()
+    val soundTypeId by viewModel.soundTypeId.collectAsState()
+    val soundVolume by viewModel.soundVolume.collectAsState()
     val themePreset by viewModel.themePreset.collectAsState()
     val highPrecisionEnabled by viewModel.highPrecisionEnabled.collectAsState()
     val highPrecisionDigits by viewModel.highPrecisionDigits.collectAsState()
     val customMacros by viewModel.customMacros.collectAsState()
     val history by viewModel.history.collectAsState()
     val showFloatingMiniCalc by viewModel.showFloatingMiniCalc.collectAsState()
+    val systemFloatingActive by FloatingCalculatorService.isRunning.collectAsState()
+    var hasOverlayPermission by remember { mutableStateOf(FloatingCalculatorService.canDrawOverlays(context)) }
+    var pendingOverlayFromSettings by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = FloatingCalculatorService.canDrawOverlays(context)
+                hasOverlayPermission = granted
+                if (pendingOverlayFromSettings && granted) {
+                    pendingOverlayFromSettings = false
+                    viewModel.toggleFloatingMiniCalc(false)
+                    FloatingCalculatorService.start(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var showUpdateModal by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -540,7 +572,152 @@ fun SettingsScreen(
             )
         }
 
-        // Interaction & Data Reset Card
+        // Key Click Sounds Card (8 Famous & Most-Requested Sounds incl. iPhone Tock)
+        GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    GlowingIconCircle(
+                        icon = Icons.Filled.VolumeUp,
+                        contentDescription = "أصوات النقر",
+                        color = palette.secondaryAccent
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "أصوات النقر والمفاتيح (8 أصوات)",
+                            color = palette.secondaryAccent,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "يشمل صوت نقر الآيفون الأصلي وأصوات كيبورد شهيرة",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                LiquidGlassSwitch(
+                    checked = soundEnabled,
+                    onCheckedChange = { viewModel.setSoundEnabled(it) },
+                    modifier = Modifier.testTag("sound_enabled_switch")
+                )
+            }
+
+            if (soundEnabled) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "مستوى صوت النقر",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.secondaryAccent.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "${(soundVolume * 100).roundToInt()}%",
+                            color = Color.White,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LiquidGlassSlider(
+                    value = soundVolume,
+                    onValueChange = { viewModel.setSoundVolume(it) },
+                    onValueChangeFinished = { viewModel.previewCurrentSound() },
+                    valueRange = 0.10f..1.0f,
+                    modifier = Modifier.testTag("sound_volume_slider")
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "اختر نغمة النقر (اضغط للاستماع والمعاينة الفورية):",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val soundRows = KeySoundType.entries.chunked(2)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    soundRows.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { soundType ->
+                                val selected = soundType.id == soundTypeId
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (selected) palette.primaryAccent.copy(alpha = 0.18f)
+                                            else Color.White.copy(alpha = 0.05f)
+                                        )
+                                        .border(
+                                            1.2.dp,
+                                            if (selected) palette.primaryAccent else Color.White.copy(alpha = 0.14f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                        .clickable { viewModel.setSoundType(soundType) }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                                        .testTag("sound_option_${soundType.id}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = soundType.titleAr,
+                                            color = if (selected) palette.primaryAccent else TextPrimary,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = palette.primaryAccent,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = soundType.subtitleAr,
+                                        color = TextSecondary,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Interaction (Real Vibrator + Intensity Slider + System Floating Overlay) & Data Reset Card
         GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -558,12 +735,13 @@ fun SettingsScreen(
                         Text(
                             text = "الاهتزاز عند الضغط",
                             color = TextPrimary,
-                            style = MaterialTheme.typography.bodyLarge
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "استجابة لمسية فورية للأزرار",
+                            text = "محرك اهتزاز فعلي متدرج الشدة للأزرار",
                             color = TextSecondary,
-                            style = MaterialTheme.typography.bodyMedium
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
@@ -571,6 +749,44 @@ fun SettingsScreen(
                     checked = hapticEnabled,
                     onCheckedChange = { viewModel.setHapticEnabled(it) },
                     modifier = Modifier.testTag("haptic_switch")
+                )
+            }
+
+            if (hapticEnabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "شدة الاهتزاز",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.primaryAccent.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.5f))
+                    ) {
+                        Text(
+                            text = "${(hapticIntensity * 100).roundToInt()}%",
+                            color = Color.White,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                LiquidGlassSlider(
+                    value = hapticIntensity,
+                    onValueChange = { viewModel.setHapticIntensity(it) },
+                    onValueChangeFinished = { viewModel.previewHaptic() },
+                    valueRange = 0.15f..1.0f,
+                    modifier = Modifier.testTag("haptic_intensity_slider")
                 )
             }
 
@@ -589,22 +805,70 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
                         Text(
-                            text = "الحاسبة المصغرة العائمة",
+                            text = "الحاسبة العائمة فوق التطبيقات",
                             color = TextPrimary,
-                            style = MaterialTheme.typography.bodyLarge
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "نافذة زجاجية قابلة للسحب فوق أي شاشة",
-                            color = TextSecondary,
-                            style = MaterialTheme.typography.bodyMedium
+                            text = when {
+                                systemFloatingActive -> "نشطة الآن وتبقى ظاهرة حتى بعد الخروج من التطبيق"
+                                hasOverlayPermission -> "الإذن مُفعّل • تعمل فوق كل التطبيقات"
+                                else -> "اضغط لتفعيل إذن الظهور فوق التطبيقات الأخرى"
+                            },
+                            color = if (systemFloatingActive) palette.secondaryAccent else TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
                         )
                     }
                 }
                 LiquidGlassSwitch(
-                    checked = showFloatingMiniCalc,
-                    onCheckedChange = { viewModel.toggleFloatingMiniCalc(it) },
+                    checked = systemFloatingActive || showFloatingMiniCalc,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            FloatingCalculatorService.stop(context)
+                            viewModel.toggleFloatingMiniCalc(false)
+                        } else if (hasOverlayPermission) {
+                            viewModel.toggleFloatingMiniCalc(false)
+                            FloatingCalculatorService.start(context)
+                        } else {
+                            pendingOverlayFromSettings = true
+                            FloatingCalculatorService.openOverlayPermissionSettings(context)
+                        }
+                    },
                     modifier = Modifier.testTag("floating_mini_switch")
                 )
+            }
+
+            if (!hasOverlayPermission) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        pendingOverlayFromSettings = true
+                        FloatingCalculatorService.openOverlayPermissionSettings(context)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = palette.secondaryAccent.copy(alpha = 0.12f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = palette.secondaryAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "منح إذن الظهور فوق التطبيقات الأخرى",
+                        color = palette.secondaryAccent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

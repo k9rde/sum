@@ -12,12 +12,20 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.service.FloatingCalculatorService
 import com.example.ui.CalculatorViewModel
 import com.example.ui.components.FloatingMiniCalcOverlay
 import com.example.ui.components.LiquidGlassBackground
@@ -42,6 +50,22 @@ class MainActivity : ComponentActivity() {
                 val angleUnit by vm.angleUnit.collectAsState()
                 val decimalPlaces by vm.decimalPlaces.collectAsState()
                 val showFloatingMiniCalc by vm.showFloatingMiniCalc.collectAsState()
+                var pendingOverlayLaunch by remember { mutableStateOf(false) }
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME && pendingOverlayLaunch) {
+                            pendingOverlayLaunch = false
+                            if (FloatingCalculatorService.canDrawOverlays(this@MainActivity)) {
+                                vm.toggleFloatingMiniCalc(false)
+                                FloatingCalculatorService.start(this@MainActivity)
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
 
                 MyApplicationTheme(themePreset = themePreset) {
                     val currentTab by vm.currentTab.collectAsState()
@@ -71,6 +95,16 @@ class MainActivity : ComponentActivity() {
                                     glassOpacity = glassOpacity,
                                     angleUnit = angleUnit,
                                     decimalPlaces = decimalPlaces,
+                                    onTapFeedback = { vm.triggerKeyFeedback() },
+                                    onEnableSystemOverlay = {
+                                        if (FloatingCalculatorService.canDrawOverlays(this@MainActivity)) {
+                                            vm.toggleFloatingMiniCalc(false)
+                                            FloatingCalculatorService.start(this@MainActivity)
+                                        } else {
+                                            pendingOverlayLaunch = true
+                                            FloatingCalculatorService.openOverlayPermissionSettings(this@MainActivity)
+                                        }
+                                    },
                                     onInsertToMain = { resText -> vm.insertConstant(resText) },
                                     onClose = { vm.toggleFloatingMiniCalc(false) }
                                 )

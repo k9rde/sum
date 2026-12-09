@@ -264,4 +264,26 @@ class ExampleUnitTest {
         val candidates = com.example.ai.PhotoMathSolver.extractCandidateEquations("Page 5\nHello\nx^2 - 4 = 0\n2 + 3 =")
         assertEquals("x^2 - 4 = 0", candidates.first())
     }
+
+    @Test
+    fun soundSynthesizer_generatesValidWaveForAllEightSounds() {
+        val types = com.example.audio.KeySoundType.entries
+        assertEquals(8, types.size)
+        assertEquals(com.example.audio.KeySoundType.IPHONE_TOCK, com.example.audio.KeySoundType.fromId("unknown_id"))
+        types.forEach { type ->
+            val samples = com.example.audio.SoundSynthesizer.synthesizeSamples(type)
+            assertTrue("Expected non-empty samples for ${type.id}", samples.isNotEmpty())
+            assertTrue("Expected audible energy for ${type.id}", samples.any { kotlin.math.abs(it.toInt()) > 500 })
+            val wav = com.example.audio.SoundSynthesizer.buildWavBytes(samples)
+            assertEquals(44 + samples.size * 2, wav.size)
+            assertEquals('R'.code.toByte(), wav[0])
+            assertEquals('I'.code.toByte(), wav[1])
+            assertEquals('F'.code.toByte(), wav[2])
+            assertEquals('F'.code.toByte(), wav[3])
+            assertEquals('W'.code.toByte(), wav[8])
+            assertEquals('A'.code.toByte(), wav[9])
+            assertEquals('V'.code.toByte(), wav[10])
+            assertEquals('E'.code.toByte(), wav[11])
+        }
+    }
 }

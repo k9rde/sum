@@ -5,12 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -23,9 +23,11 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,61 +47,70 @@ fun FloatingMiniCalcOverlay(
     glassOpacity: Float,
     angleUnit: String,
     decimalPlaces: Int,
+    onTapFeedback: () -> Unit,
+    onEnableSystemOverlay: () -> Unit,
     onInsertToMain: (String) -> Unit,
     onClose: () -> Unit
 ) {
     val palette = LocalGlassPalette.current
+    val clipboard = LocalClipboardManager.current
     var miniExpr by remember { mutableStateOf("") }
     var miniRes by remember { mutableStateOf("0") }
+    var miniAns by remember { mutableDoubleStateOf(0.0) }
     var minimized by remember { mutableStateOf(false) }
+    var copiedBanner by remember { mutableStateOf(false) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val maxW = with(density) { maxWidth.toPx() }
         val maxH = with(density) { maxHeight.toPx() }
-        val cardWidthPx = with(density) { (if (minimized) 170.dp else 255.dp).toPx() }
-        val cardHeightPx = with(density) { (if (minimized) 54.dp else 325.dp).toPx() }
+        val cardWidthPx = with(density) { (if (minimized) 186.dp else 274.dp).toPx() }
+        val cardHeightPx = with(density) { (if (minimized) 56.dp else 362.dp).toPx() }
 
-        var offsetX by remember { mutableFloatStateOf((maxW - cardWidthPx - 36f).coerceAtLeast(16f)) }
-        var offsetY by remember { mutableFloatStateOf(220f) }
+        var offsetX by remember { mutableFloatStateOf((maxW - cardWidthPx) * 0.5f) }
+        var offsetY by remember { mutableFloatStateOf(180f) }
 
-        val clampedX = offsetX.coerceIn(12f, (maxW - cardWidthPx - 12f).coerceAtLeast(12f))
-        val clampedY = offsetY.coerceIn(80f, (maxH - cardHeightPx - 24f).coerceAtLeast(80f))
+        val clampedX = offsetX.coerceIn(10f, (maxW - cardWidthPx - 10f).coerceAtLeast(10f))
+        val clampedY = offsetY.coerceIn(72f, (maxH - cardHeightPx - 24f).coerceAtLeast(72f))
 
         Box(
             modifier = Modifier
                 .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
-                .width(if (minimized) 170.dp else 255.dp)
-                .shadow(22.dp, RoundedCornerShape(22.dp), ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
-                .clip(RoundedCornerShape(22.dp))
+                .width(if (minimized) 186.dp else 274.dp)
+                .shadow(26.dp, RoundedCornerShape(24.dp), ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
+                .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            palette.cardDark.copy(alpha = (0.82f + glassOpacity * 0.28f).coerceAtMost(0.96f)),
-                            palette.canvasStart.copy(alpha = 0.94f)
+                            Color(0xFA091829),
+                            Color(0xFC050B16)
                         )
                     )
                 )
-                .border(1.4.dp, palette.primaryAccent.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
-                .pointerInput(minimized, maxW, maxH) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        offsetX = (offsetX + dragAmount.x).coerceIn(12f, (maxW - cardWidthPx - 12f).coerceAtLeast(12f))
-                        offsetY = (offsetY + dragAmount.y).coerceIn(80f, (maxH - cardHeightPx - 24f).coerceAtLeast(80f))
-                    }
-                }
-                .padding(10.dp)
+                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.78f), RoundedCornerShape(24.dp))
+                .padding(11.dp)
                 .testTag("floating_mini_calc")
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Header / Drag Bar
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                // Dedicated Drag Handle Bar (so drag never blocks button clicks)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .pointerInput(minimized, maxW, maxH) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                offsetX = (offsetX + dragAmount.x).coerceIn(10f, (maxW - cardWidthPx - 10f).coerceAtLeast(10f))
+                                offsetY = (offsetY + dragAmount.y).coerceIn(72f, (maxH - cardHeightPx - 24f).coerceAtLeast(72f))
+                            }
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (minimized) miniRes else "حاسبة عائمة",
+                        text = if (minimized) miniRes else "⋮⋮ حاسبة عائمة",
                         color = palette.primaryAccent,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,
@@ -110,7 +121,24 @@ fun FloatingMiniCalcOverlay(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { minimized = !minimized },
+                            onClick = {
+                                onTapFeedback()
+                                onEnableSystemOverlay()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = "تشغيل فوق جميع التطبيقات",
+                                tint = palette.secondaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onTapFeedback()
+                                minimized = !minimized
+                            },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
@@ -121,7 +149,10 @@ fun FloatingMiniCalcOverlay(
                             )
                         }
                         IconButton(
-                            onClick = onClose,
+                            onClick = {
+                                onTapFeedback()
+                                onClose()
+                            },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
@@ -135,14 +166,37 @@ fun FloatingMiniCalcOverlay(
                 }
 
                 if (!minimized) {
+                    // System Overlay CTA Pill
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.secondaryAccent.copy(alpha = 0.14f))
+                            .border(1.dp, palette.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .clickable {
+                                onTapFeedback()
+                                onEnableSystemOverlay()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "تفعيل الظهور فوق التطبيقات الأخرى ↗",
+                            color = palette.secondaryAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        // Crisp Solid Dark LCD Box
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF0E2036))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 text = miniExpr.ifEmpty { "0" },
@@ -154,25 +208,47 @@ fun FloatingMiniCalcOverlay(
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Start
                             )
+                            Spacer(modifier = Modifier.height(3.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = "إدراج في الرئيسية",
-                                    tint = palette.secondaryAccent,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { onInsertToMain(miniRes) }
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(palette.secondaryAccent.copy(alpha = 0.16f))
+                                            .clickable {
+                                                onTapFeedback()
+                                                clipboard.setText(AnnotatedString(miniRes))
+                                                onInsertToMain(miniRes)
+                                                copiedBanner = true
+                                            }
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = "نسخ وإدراج",
+                                                tint = palette.secondaryAccent,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (copiedBanner) "نُسخ" else "نسخ",
+                                                color = palette.secondaryAccent,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = miniRes,
-                                    color = palette.secondaryAccent,
+                                    color = Color.White,
                                     fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
+                                    fontSize = 19.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -184,48 +260,64 @@ fun FloatingMiniCalcOverlay(
                             listOf("7", "8", "9", "√", "×"),
                             listOf("4", "5", "6", "^", "−"),
                             listOf("1", "2", "3", ".", "+"),
-                            listOf("0", "π", "=")
+                            listOf("0", "π", "Ans", "=")
                         )
                         keyRows.forEach { row ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 row.forEach { key ->
-                                    val w = if (key == "=") 2f else if (key == "0" && row.size == 3) 2f else 1f
+                                    val w = if (key == "=" || key == "0") 1.25f else 1f
                                     val isEq = key == "="
+                                    val isClear = key == "C" || key == "⌫"
+                                    val isOp = key in listOf("÷", "×", "−", "+", "^", "√", "(", ")")
                                     Box(
                                         modifier = Modifier
                                             .weight(w)
-                                            .height(34.dp)
+                                            .height(36.dp)
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(
                                                 if (isEq) Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
-                                                else Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.12f), palette.keyBg))
+                                                else Brush.verticalGradient(listOf(Color(0xFF172C45), Color(0xFF0E1D30)))
                                             )
                                             .border(
-                                                0.9.dp,
-                                                if (isEq) Color.White.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.18f),
+                                                1.dp,
+                                                if (isEq) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
                                                 RoundedCornerShape(10.dp)
                                             )
                                             .clickable {
+                                                onTapFeedback()
+                                                copiedBanner = false
                                                 when (key) {
                                                     "C" -> { miniExpr = ""; miniRes = "0" }
                                                     "⌫" -> {
                                                         miniExpr = miniExpr.dropLast(1)
-                                                        val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit)
-                                                        miniRes = if (v != null && !v.isNaN()) ScientificMathEngine.formatResult(v, decimalPlaces) else if (miniExpr.isEmpty()) "0" else miniRes
+                                                        if (miniExpr.isEmpty()) {
+                                                            miniRes = "0"
+                                                        } else {
+                                                            ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)?.let { v ->
+                                                                if (v.isFinite()) miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                            }
+                                                        }
                                                     }
                                                     "=" -> {
-                                                        val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit)
-                                                        miniRes = if (v == null || v.isNaN() || v.isInfinite()) "Error" else ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                        val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)
+                                                        if (v == null || v.isNaN() || v.isInfinite()) {
+                                                            miniRes = "خطأ"
+                                                        } else {
+                                                            miniAns = v
+                                                            miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                        }
                                                     }
                                                     "√" -> miniExpr += "√("
+                                                    "÷" -> miniExpr += "/"
+                                                    "×" -> miniExpr += "*"
+                                                    "−" -> miniExpr += "-"
                                                     else -> {
                                                         miniExpr += key
-                                                        val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit)
-                                                        if (v != null && !v.isNaN() && !v.isInfinite()) {
-                                                            miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                        ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)?.let { v ->
+                                                            if (v.isFinite()) miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
                                                         }
                                                     }
                                                 }
@@ -234,10 +326,15 @@ fun FloatingMiniCalcOverlay(
                                     ) {
                                         Text(
                                             text = key,
-                                            color = if (isEq) palette.canvasStart else if (key == "C") Color(0xFFFB7185) else TextPrimary,
+                                            color = when {
+                                                isEq -> palette.canvasStart
+                                                isClear -> Color(0xFFFB7185)
+                                                isOp -> palette.primaryAccent
+                                                else -> TextPrimary
+                                            },
                                             fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
+                                            fontSize = if (key == "Ans") 11.sp else 13.5.sp
                                         )
                                     }
                                 }
