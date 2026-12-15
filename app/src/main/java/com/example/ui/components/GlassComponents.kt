@@ -2,6 +2,9 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -75,6 +78,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -745,6 +749,63 @@ private fun isValidApkZipFile(file: File): Boolean {
     }.getOrDefault(false)
 }
 
+private fun extractCertSha256Set(info: PackageInfo?): Set<String> {
+    if (info == null) return emptySet()
+    val sigs: Array<Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val signingInfo = info.signingInfo
+        signingInfo?.apkContentsSigners
+            ?: signingInfo?.signingCertificateHistory
+            ?: @Suppress("DEPRECATION") info.signatures
+    } else {
+        @Suppress("DEPRECATION") info.signatures
+    }
+    if (sigs.isNullOrEmpty()) return emptySet()
+    val md = runCatching { MessageDigest.getInstance("SHA-256") }.getOrNull() ?: return emptySet()
+    return sigs.mapNotNull { sig ->
+        runCatching {
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.getOrNull()
+    }.toSet()
+}
+
+private fun getInstalledCertSha256Set(context: Context): Set<String> {
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+    }
+    val pkgInfo = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION") pm.getPackageInfo(context.packageName, flags)
+        }
+    }.getOrNull()
+    return extractCertSha256Set(pkgInfo)
+}
+
+private fun getArchivePackageInfo(context: Context, apkFile: File): PackageInfo? {
+    val pm = context.packageManager
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        PackageManager.GET_SIGNING_CERTIFICATES
+    } else {
+        @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+    }
+    val primary = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+        } else {
+            @Suppress("DEPRECATION") pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+        }
+    }.getOrNull()
+    if (extractCertSha256Set(primary).isNotEmpty()) return primary
+    @Suppress("DEPRECATION")
+    return runCatching {
+        pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+    }.getOrNull() ?: primary
+}
+
 @Composable
 fun UpdateModal(
     initialMetadata: UpdateMetadata? = null,
@@ -759,6 +820,7 @@ fun UpdateModal(
     var isChecking by remember { mutableStateOf(initialMetadata == null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    var hasSignatureMismatch by remember { mutableStateOf(false) }
     var metadata by remember { mutableStateOf(initialMetadata) }
 
     var isDownloading by remember { mutableStateOf(false) }
@@ -772,11 +834,37 @@ fun UpdateModal(
     fun launchDirectApkInstaller(apkFile: File) {
         errorMessage = null
         infoMessage = null
+        hasSignatureMismatch = false
         if (!isValidApkZipFile(apkFile)) {
             errorMessage = "ملف التحديث غير مكتمل أو تالف. اضغط إعادة التنزيل."
             downloadDone = false
             return
         }
+
+        val archiveInfo = getArchivePackageInfo(context, apkFile)
+        if (archiveInfo != null) {
+            if (archiveInfo.packageName != context.packageName) {
+                errorMessage = "حزمة التحديث غير مطابقة للتطبيق الحالي."
+                return
+            }
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION") archiveInfo.versionCode.toLong()
+            }
+            if (archiveCode < installedCode.toLong()) {
+                errorMessage = "إصدار ملف التحديث ($archiveCode) أقدم من المثبت حالياً ($installedCode)."
+                return
+            }
+            val installedCerts = getInstalledCertSha256Set(context)
+            val archiveCerts = extractCertSha256Set(archiveInfo)
+            if (installedCerts.isNotEmpty() && archiveCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {
+                hasSignatureMismatch = true
+                errorMessage = "توقيع النسخة المثبتة على جهازك يختلف عن توقيع الإصدار الجديد الموحد. احذف التطبيق الحالي مرة واحدة فقط ثم ثبّت التحديث من (https://k9rde.github.io/sum/)، وبعدها ستتثبت كل التحديثات القادمة مباشرة من داخل التطبيق."
+                return
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             pendingInstallAfterPerm = true
             infoMessage = "اسمح بتثبيت التطبيقات من هذا المصدر ثم ارجع ليكتمل التثبيت مباشرة"
@@ -1158,7 +1246,23 @@ fun UpdateModal(
                         )
                     }
 
-                    if (errorMessage != null && !downloadDone) {
+                    if (hasSignatureMismatch) {
+                        GlowingGradientButton(
+                            text = "حذف النسخة القديمة",
+                            icon = Icons.Filled.DeleteOutline,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Intent.ACTION_DELETE,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.weight(1.35f)
+                        )
+                    } else if (errorMessage != null && !downloadDone) {
                         GlowingGradientButton(
                             text = "إعادة المحاولة",
                             icon = Icons.Filled.Refresh,

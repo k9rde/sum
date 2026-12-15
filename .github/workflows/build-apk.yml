@@ -33,7 +33,7 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           python3 - <<'PY'
-          import datetime, json, os, re
+          import datetime, json, os, re, subprocess, urllib.request
 
           version_file = "docs/version.json"
           index_file = "docs/index.html"
@@ -42,22 +42,57 @@ jobs:
           with open(version_file, "r", encoding="utf-8") as f:
               data = json.load(f)
 
-          raw_name = str(data.get("versionName", "v1.0.0")).lstrip("v")
-          parts = [int(p) for p in re.findall(r"\d+", raw_name)[:3]]
-          while len(parts) < 3:
-              parts.append(0)
-          major, minor, patch = parts
+          def parse_ver(v):
+              nums = [int(p) for p in re.findall(r"\d+", str(v).lstrip("v"))[:3]]
+              while len(nums) < 3:
+                  nums.append(0)
+              return tuple(nums)
 
-          current_code = int(data.get("versionCode", 1))
+          best_ver = parse_ver(data.get("versionName", "v1.0.0"))
+          best_code = int(data.get("versionCode", 1))
+
+          # Also inspect existing git tags so re-pushes from AI Studio never collide with published tags
+          try:
+              tags_out = subprocess.check_output(["git", "tag", "-l", "v*"], text=True)
+              for line in tags_out.splitlines():
+                  t = line.strip()
+                  if t:
+                      tv = parse_ver(t)
+                      if tv > best_ver:
+                          best_ver = tv
+              tag_count = len([l for l in tags_out.splitlines() if l.strip()])
+              if tag_count + 2 > best_code:
+                  best_code = tag_count + 2
+          except Exception:
+              pass
+
+          # Also check live GitHub Pages manifest if reachable to avoid versionCode regression
+          try:
+              req = urllib.request.Request(
+                  "https://k9rde.github.io/sum/version.json",
+                  headers={"Cache-Control": "no-cache"}
+              )
+              with urllib.request.urlopen(req, timeout=5) as resp:
+                  live = json.loads(resp.read().decode("utf-8"))
+                  lv = parse_ver(live.get("versionName", "v1.0.0"))
+                  lc = int(live.get("versionCode", 1))
+                  if lv > best_ver:
+                      best_ver = lv
+                  if lc > best_code:
+                      best_code = lc
+          except Exception:
+              pass
+
+          major, minor, patch = best_ver
           if "[skip bump]" not in commit_msg:
               patch += 1
-              current_code += 1
+              best_code += 1
 
           new_ver = f"{major}.{minor}.{patch}"
           today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
           data["versionName"] = f"v{new_ver}"
-          data["versionCode"] = current_code
+          data["versionCode"] = best_code
           data["releaseDate"] = today
 
           with open(version_file, "w", encoding="utf-8") as f:
@@ -73,12 +108,13 @@ jobs:
 
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
               env_f.write(f"VER_NAME={new_ver}\n")
-              env_f.write(f"VER_CODE={current_code}\n")
+              env_f.write(f"VER_CODE={best_code}\n")
               env_f.write(f"RELEASE_TAG=v{new_ver}\n")
           PY
 
-      - name: Configure Keystores via GitHub Secrets (with Graceful Fallback)
+      - name: Configure Keystores via GitHub Secrets (with Auto-Persisted CI Keystore)
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PW: ${{ secrets.STORE_PASSWORD }}
@@ -87,11 +123,33 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > debug.keystore
+          elif [ ! -s debug.keystore ] && [ -s debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
+          # Restore persistent debug keystore from hidden draft release if not in repo/secrets
+          DRAFT_RELEASE_ID=""
+          if [ ! -s debug.keystore ]; then
+            DRAFT_RELEASE_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == "ci-debug-signing") | .id' 2>/dev/null | head -n 1 || true)
+            if [ -n "$DRAFT_RELEASE_ID" ]; then
+              ASSET_ID=$(gh api "repos/$GITHUB_REPOSITORY/releases/$DRAFT_RELEASE_ID/assets" --jq '.[] | select(.name == "debug.keystore") | .id' 2>/dev/null | head -n 1 || true)
+              if [ -n "$ASSET_ID" ]; then
+                gh api "repos/$GITHUB_REPOSITORY/releases/assets/$ASSET_ID" -H "Accept: application/octet-stream" > debug.keystore || rm -f debug.keystore
+              fi
+            fi
+          fi
+
+          # Generate once and persist into hidden draft release so all future updates match certificate
+          if [ ! -s debug.keystore ]; then
+            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            if [ -z "$DRAFT_RELEASE_ID" ]; then
+              gh release create ci-debug-signing debug.keystore --draft --title "CI Debug Signing Key (Auto-Managed)" --notes "Hidden draft release storing persistent debug signing keystore so APK updates install cleanly." || true
             else
-              keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              curl -sS -X POST \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "Content-Type: application/octet-stream" \
+                --data-binary @debug.keystore \
+                "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$DRAFT_RELEASE_ID/assets?name=debug.keystore" >/dev/null || true
             fi
           fi
 
@@ -106,7 +164,7 @@ jobs:
               echo "KEYSTORE_PATH=/tmp/release-upload-key.jks"
             } >> "$GITHUB_ENV"
           else
-            echo "::notice::Using built-in debug.keystore fallback. Add KEYSTORE_BASE64, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in GitHub Secrets for Google Play production signing."
+            echo "::notice::Using persistent debug.keystore signing. Add KEYSTORE_BASE64, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in GitHub Secrets when ready for Google Play production signing."
             cp debug.keystore /tmp/ci-upload-fallback.jks
             keytool -changealias -alias "androiddebugkey" -destalias "upload" -keystore /tmp/ci-upload-fallback.jks -storepass android -keypass android || true
             {
