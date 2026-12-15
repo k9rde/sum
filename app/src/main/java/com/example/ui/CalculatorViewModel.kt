@@ -60,6 +60,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     val soundEnabled: StateFlow<Boolean> = prefs.soundEnabled
     val soundTypeId: StateFlow<String> = prefs.soundTypeId
     val soundVolume: StateFlow<Float> = prefs.soundVolume
+    val autoUpdateCheck: StateFlow<Boolean> = prefs.autoUpdateCheck
     val themePreset: StateFlow<GlassThemePreset> = prefs.themePreset
     val highPrecisionEnabled: StateFlow<Boolean> = prefs.highPrecisionEnabled
     val highPrecisionDigits: StateFlow<Int> = prefs.highPrecisionDigits
@@ -468,6 +469,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         soundAndHaptic.playKeySound(true, type, soundVolume.value)
     }
     fun setSoundVolume(volume: Float) = prefs.setSoundVolume(volume)
+    fun setAutoUpdateCheck(enabled: Boolean) = prefs.setAutoUpdateCheck(enabled)
     fun previewCurrentSound() {
         soundAndHaptic.playKeySound(true, KeySoundType.fromId(soundTypeId.value), soundVolume.value)
     }

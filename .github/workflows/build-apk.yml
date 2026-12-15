@@ -1,4 +1,4 @@
-name: Build Android APK & Deploy Pages
+name: Build Android APK, Signed AAB & Deploy Pages
 
 on:
   push:
@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -26,65 +28,155 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Keystore Secrets (Optional)
+      - name: Auto-Bump Version & Sync Manifest (Pre-Build)
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, re
+
+          version_file = "docs/version.json"
+          index_file = "docs/index.html"
+          commit_msg = os.environ.get("COMMIT_MSG", "")
+
+          with open(version_file, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          raw_name = str(data.get("versionName", "v1.0.0")).lstrip("v")
+          parts = [int(p) for p in re.findall(r"\d+", raw_name)[:3]]
+          while len(parts) < 3:
+              parts.append(0)
+          major, minor, patch = parts
+
+          current_code = int(data.get("versionCode", 1))
+          if "[skip bump]" not in commit_msg:
+              patch += 1
+              current_code += 1
+
+          new_ver = f"{major}.{minor}.{patch}"
+          today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+          data["versionName"] = f"v{new_ver}"
+          data["versionCode"] = current_code
+          data["releaseDate"] = today
+
+          with open(version_file, "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          if os.path.exists(index_file):
+              with open(index_file, "r", encoding="utf-8") as f:
+                  html = f.read()
+              html = re.sub(r"الإصدار v[0-9]+\.[0-9]+\.[0-9]+", f"الإصدار v{new_ver}", html)
+              with open(index_file, "w", encoding="utf-8") as f:
+                  f.write(html)
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"VER_NAME={new_ver}\n")
+              env_f.write(f"VER_CODE={current_code}\n")
+              env_f.write(f"RELEASE_TAG=v{new_ver}\n")
+          PY
+
+      - name: Configure Keystores via GitHub Secrets (with Graceful Fallback)
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.KEY_ALIAS }}
+          KEY_PW: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             echo "$DEBUG_KEYSTORE_B64" | base64 -d > debug.keystore
           elif [ ! -f debug.keystore ]; then
-            keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          if [ -n "$RELEASE_KEYSTORE_B64" ]; then
-            echo "$RELEASE_KEYSTORE_B64" | base64 -d > my-upload-key.jks
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --no-build-cache
-
-      - name: Build Signed Release AAB (when release keystore secrets exist)
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [ -f "$KEYSTORE_PATH" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            ./gradlew bundleRelease --no-daemon --no-build-cache
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_PW" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > /tmp/release-upload-key.jks
+            ALIAS_TO_USE="${KEY_ALIAS_VAL:-upload}"
+            if [ "$ALIAS_TO_USE" != "upload" ]; then
+              keytool -changealias -alias "$ALIAS_TO_USE" -destalias "upload" -keystore /tmp/release-upload-key.jks -storepass "$STORE_PW" -keypass "$KEY_PW" || true
+            fi
+            {
+              echo "HAS_RELEASE_SIGNING=true"
+              echo "KEYSTORE_PATH=/tmp/release-upload-key.jks"
+            } >> "$GITHUB_ENV"
           else
-            echo "Release keystore secrets not set; skipping signed AAB."
+            echo "::notice::Using built-in debug.keystore fallback. Add KEYSTORE_BASE64, STORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD in GitHub Secrets for Google Play production signing."
+            cp debug.keystore /tmp/ci-upload-fallback.jks
+            keytool -changealias -alias "androiddebugkey" -destalias "upload" -keystore /tmp/ci-upload-fallback.jks -storepass android -keypass android || true
+            {
+              echo "HAS_RELEASE_SIGNING=false"
+              echo "KEYSTORE_PATH=/tmp/ci-upload-fallback.jks"
+            } >> "$GITHUB_ENV"
           fi
 
-      - name: Package Docs & Version Metadata
+      - name: Build Dual Artifacts (.apk + Signed .aab)
+        env:
+          KEYSTORE_PATH: ${{ env.KEYSTORE_PATH }}
+          SECRET_STORE_PW: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PW: ${{ secrets.KEY_PASSWORD }}
         run: |
-          mkdir -p docs
-          cp app/build/outputs/apk/debug/app-debug.apk docs/sum.apk
-          APK_BYTES=$(wc -c < docs/sum.apk)
-          APK_MB=$(awk "BEGIN {printf \"%.1f MB\", $APK_BYTES/1048576}")
-          TODAY=$(date -u +%Y-%m-%d)
-          VER_NAME=$(grep -o '"versionName"[[:space:]]*:[[:space:]]*"[^"]*"' docs/version.json | head -n1 | sed 's/.*"v*\([^"]*\)".*/\1/')
-          [ -z "$VER_NAME" ] && VER_NAME="1.0.0"
-          sed -i "s/\"fileSize\": \"[^\"]*\"/\"fileSize\": \"$APK_MB\"/" docs/version.json
-          sed -i "s/\"releaseDate\": \"[^\"]*\"/\"releaseDate\": \"$TODAY\"/" docs/version.json
-          sed -i "s/الإصدار v[^ ]*/الإصدار v$VER_NAME/" docs/index.html
-          echo "RELEASE_TAG=v$VER_NAME" >> "$GITHUB_ENV"
+          mkdir -p docs dist
+          if [ "${HAS_RELEASE_SIGNING}" = "true" ]; then
+            export STORE_PASSWORD="$SECRET_STORE_PW"
+            export KEY_PASSWORD="$SECRET_KEY_PW"
+            ./gradlew assembleRelease bundleRelease --no-daemon --no-build-cache
+            cp app/build/outputs/apk/release/app-release.apk docs/sum.apk
+          else
+            export STORE_PASSWORD="android"
+            export KEY_PASSWORD="android"
+            ./gradlew assembleDebug bundleRelease --no-daemon --no-build-cache
+            cp app/build/outputs/apk/debug/app-debug.apk docs/sum.apk
+          fi
+          cp app/build/outputs/bundle/release/app-release.aab dist/Hasibati-release.aab
+
+      - name: Sync APK Size to Version Manifest
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          apk_bytes = os.path.getsize("docs/sum.apk")
+          apk_mb = f"{apk_bytes / (1024 * 1024):.1f} MB"
+          with open("docs/version.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["fileSize"] = apk_mb
+          with open("docs/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+
+      - name: Commit Synced Version Metadata
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/version.json docs/index.html
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: bump version to ${{ env.RELEASE_TAG }} [skip ci]"
+            git push || true
+          fi
 
       - name: Upload Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: 'docs'
 
-      - name: Create GitHub Release
+      - name: Publish Dual Release (.apk + Signed .aab)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: "حاسبتي ${{ env.RELEASE_TAG }}"
           files: |
             docs/sum.apk
-            app/build/outputs/bundle/release/*.aab
+            dist/Hasibati-release.aab
           make_latest: true
           generate_release_notes: true
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

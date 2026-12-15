@@ -286,4 +286,13 @@ class ExampleUnitTest {
             assertEquals('E'.code.toByte(), wav[11])
         }
     }
+
+    @Test
+    fun semanticVersionComparison_worksForMultiSegmentVersions() {
+        assertTrue(com.example.ui.components.compareSemanticVersions("v1.1.1", "v1.1.0") > 0)
+        assertTrue(com.example.ui.components.compareSemanticVersions("1.10.0", "1.9.9") > 0)
+        assertTrue(com.example.ui.components.compareSemanticVersions("v2.0.0", "v1.99.99") > 0)
+        assertEquals(0, com.example.ui.components.compareSemanticVersions("v1.1.0", "1.1.0"))
+        assertTrue(com.example.ui.components.compareSemanticVersions("1.0.9", "1.1.0") < 0)
+    }
 }

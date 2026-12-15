@@ -569,7 +569,7 @@ data class UpdateMetadata(
     val isUpdateAvailable: Boolean
 )
 
-private fun compareSemanticVersions(remote: String, local: String): Int {
+internal fun compareSemanticVersions(remote: String, local: String): Int {
     val rParts = remote.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
     val lParts = local.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
     val maxLen = maxOf(rParts.size, lParts.size)
@@ -580,6 +580,33 @@ private fun compareSemanticVersions(remote: String, local: String): Int {
     }
     return 0
 }
+
+suspend fun checkHasNewerUpdateSilent(installedVersion: String, installedCode: Int): Boolean =
+    withContext(Dispatchers.IO) {
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .build()
+            val ts = System.currentTimeMillis()
+            val req = Request.Builder()
+                .url("https://k9rde.github.io/sum/version.json?t=$ts")
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Pragma", "no-cache")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string()
+                if (resp.isSuccessful && !body.isNullOrBlank()) {
+                    val json = JSONObject(body)
+                    val rVer = json.optString("versionName", installedVersion)
+                    val rCode = json.optInt("versionCode", installedCode)
+                    return@withContext compareSemanticVersions(rVer, installedVersion) > 0 || rCode > installedCode
+                }
+            }
+        } catch (_: Exception) {
+        }
+        false
+    }
 
 @Composable
 fun UpdateModal(onDismiss: () -> Unit) {

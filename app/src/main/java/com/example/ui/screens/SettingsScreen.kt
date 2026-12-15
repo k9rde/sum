@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +26,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.audio.KeySoundType
 import com.example.service.FloatingCalculatorService
@@ -61,6 +64,7 @@ fun SettingsScreen(
     val soundEnabled by viewModel.soundEnabled.collectAsState()
     val soundTypeId by viewModel.soundTypeId.collectAsState()
     val soundVolume by viewModel.soundVolume.collectAsState()
+    val autoUpdateCheck by viewModel.autoUpdateCheck.collectAsState()
     val themePreset by viewModel.themePreset.collectAsState()
     val highPrecisionEnabled by viewModel.highPrecisionEnabled.collectAsState()
     val highPrecisionDigits by viewModel.highPrecisionDigits.collectAsState()
@@ -70,6 +74,20 @@ fun SettingsScreen(
     val systemFloatingActive by FloatingCalculatorService.isRunning.collectAsState()
     var hasOverlayPermission by remember { mutableStateOf(FloatingCalculatorService.canDrawOverlays(context)) }
     var pendingOverlayFromSettings by remember { mutableStateOf(false) }
+    var backupBanner by remember { mutableStateOf<String?>(null) }
+
+    val settingsImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()?.let { content ->
+                val count = viewModel.importHistory(content)
+                backupBanner = if (count > 0) "تم استيراد $count عملية بنجاح" else "تنسيق الملف غير صالح"
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -165,16 +183,17 @@ fun SettingsScreen(
             )
         }
 
-        // History Card Inside Settings
+        // History & Quick JSON/CSV Backup Card Inside Settings
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { viewModel.selectTab("history") }
                 .testTag("settings_open_history_card"),
             opacity = glassOpacity
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.selectTab("history") },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -190,7 +209,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(14.dp))
                     Column {
                         Text(
-                            text = "سجل العمليات الحسابية",
+                            text = "سجل العمليات والنسخ الاحتياطي",
                             color = TextPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
@@ -208,6 +227,56 @@ fun SettingsScreen(
                     tint = Color.White,
                     modifier = Modifier.size(26.dp)
                 )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_TEXT, viewModel.exportJson())
+                            type = "application/json"
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل JSON")) }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, palette.primaryAccent.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                ) {
+                    Text("تصدير JSON", color = palette.primaryAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_TEXT, viewModel.exportCsv())
+                            type = "text/csv"
+                        }
+                        runCatching { context.startActivity(Intent.createChooser(sendIntent, "تصدير السجل CSV")) }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                ) {
+                    Text("تصدير CSV", color = palette.secondaryAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { settingsImportLauncher.launch(arrayOf("application/json", "text/csv", "text/*")) },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp)
+                ) {
+                    Text("استيراد", color = TextPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            backupBanner?.let { msg ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(msg, color = palette.secondaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -560,6 +629,31 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "التحقق التلقائي من التحديثات",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "تنبيهك داخل التطبيق فور صدور نسخة أحدث",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                LiquidGlassSwitch(
+                    checked = autoUpdateCheck,
+                    onCheckedChange = { viewModel.setAutoUpdateCheck(it) },
+                    modifier = Modifier.testTag("auto_update_switch")
+                )
             }
             Spacer(modifier = Modifier.height(12.dp))
             GlowingGradientButton(

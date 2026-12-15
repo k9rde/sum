@@ -41,6 +41,9 @@ class CalculatorPreferences(context: Context) {
     private val _soundVolume = MutableStateFlow(prefs.getFloat("sound_volume", 0.85f))
     val soundVolume: StateFlow<Float> = _soundVolume.asStateFlow()
 
+    private val _autoUpdateCheck = MutableStateFlow(prefs.getBoolean("auto_update_check", true))
+    val autoUpdateCheck: StateFlow<Boolean> = _autoUpdateCheck.asStateFlow()
+
     private val _themePreset = MutableStateFlow(
         GlassThemePreset.fromId(prefs.getString("theme_preset", GlassThemePreset.CYAN_DARK.id))
     )
@@ -102,6 +105,11 @@ class CalculatorPreferences(context: Context) {
         _soundVolume.value = clamped
     }
 
+    fun setAutoUpdateCheck(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_update_check", enabled).apply()
+        _autoUpdateCheck.value = enabled
+    }
+
     fun setThemePreset(preset: GlassThemePreset) {
         prefs.edit().putString("theme_preset", preset.id).apply()
         _themePreset.value = preset
@@ -155,6 +163,7 @@ class CalculatorPreferences(context: Context) {
         setSoundEnabled(true)
         setSoundType(KeySoundType.IPHONE_TOCK)
         setSoundVolume(0.85f)
+        setAutoUpdateCheck(true)
         setThemePreset(GlassThemePreset.CYAN_DARK)
         setHighPrecisionEnabled(false)
         setHighPrecisionDigits(50)
