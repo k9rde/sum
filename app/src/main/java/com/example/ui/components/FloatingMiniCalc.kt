@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -60,91 +61,102 @@ fun FloatingMiniCalcOverlay(
     var minimized by remember { mutableStateOf(false) }
     var copiedBanner by remember { mutableStateOf(false) }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         val density = LocalDensity.current
         val maxW = with(density) { maxWidth.toPx() }
         val maxH = with(density) { maxHeight.toPx() }
-        val cardWidthPx = with(density) { (if (minimized) 186.dp else 274.dp).toPx() }
-        val cardHeightPx = with(density) { (if (minimized) 56.dp else 362.dp).toPx() }
+        val edgePad = with(density) { 8.dp.toPx() }
+        val cardWidthPx = with(density) { (if (minimized) 196.dp else 284.dp).toPx() }
+        var measuredHeightPx by remember { mutableFloatStateOf(with(density) { 410.dp.toPx() }) }
+        val cardHeightPx = if (minimized) with(density) { 52.dp.toPx() } else measuredHeightPx
 
-        var offsetX by remember { mutableFloatStateOf((maxW - cardWidthPx) * 0.5f) }
-        var offsetY by remember { mutableFloatStateOf(180f) }
+        var offsetX by remember { mutableFloatStateOf(((maxW - cardWidthPx) * 0.5f).coerceAtLeast(edgePad)) }
+        var offsetY by remember { mutableFloatStateOf(with(density) { 56.dp.toPx() }) }
 
-        val clampedX = offsetX.coerceIn(10f, (maxW - cardWidthPx - 10f).coerceAtLeast(10f))
-        val clampedY = offsetY.coerceIn(72f, (maxH - cardHeightPx - 24f).coerceAtLeast(72f))
+        val minX = edgePad
+        val maxX = (maxW - cardWidthPx - edgePad).coerceAtLeast(minX)
+        val minY = edgePad
+        val maxY = (maxH - cardHeightPx - edgePad).coerceAtLeast(minY)
+
+        val clampedX = offsetX.coerceIn(minX, maxX)
+        val clampedY = offsetY.coerceIn(minY, maxY)
 
         Box(
             modifier = Modifier
                 .offset { IntOffset(clampedX.roundToInt(), clampedY.roundToInt()) }
-                .width(if (minimized) 186.dp else 274.dp)
-                .shadow(26.dp, RoundedCornerShape(24.dp), ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
+                .width(if (minimized) 196.dp else 284.dp)
+                .onSizeChanged {
+                    if (!minimized && it.height > 0) {
+                        measuredHeightPx = it.height.toFloat()
+                    }
+                }
+                .shadow(28.dp, RoundedCornerShape(24.dp), ambientColor = palette.primaryAccent, spotColor = palette.secondaryAccent)
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            Color(0xFA091829),
-                            Color(0xFC050B16)
+                            Color(0xFF09182A),
+                            Color(0xFF040A14)
                         )
                     )
                 )
-                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.78f), RoundedCornerShape(24.dp))
+                .border(1.5.dp, palette.primaryAccent.copy(alpha = 0.85f), RoundedCornerShape(24.dp))
                 .padding(11.dp)
                 .testTag("floating_mini_calc")
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                // Dedicated Drag Handle Bar (so drag never blocks button clicks)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Dedicated Top Drag Header Bar (completely isolated above LCD and keypad)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.05f))
-                        .pointerInput(minimized, maxW, maxH) {
+                        .background(Color(0xFF10243C))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                        .pointerInput(minimized, maxW, maxH, cardHeightPx) {
                             detectDragGestures { change, dragAmount ->
                                 change.consume()
-                                offsetX = (offsetX + dragAmount.x).coerceIn(10f, (maxW - cardWidthPx - 10f).coerceAtLeast(10f))
-                                offsetY = (offsetY + dragAmount.y).coerceIn(72f, (maxH - cardHeightPx - 24f).coerceAtLeast(72f))
+                                offsetX = (offsetX + dragAmount.x).coerceIn(minX, maxX)
+                                offsetY = (offsetY + dragAmount.y).coerceIn(minY, maxY)
                             }
                         }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (minimized) miniRes else "⋮⋮ حاسبة عائمة",
-                        color = palette.primaryAccent,
+                        text = if (minimized) "🧮 $miniRes" else "⋮⋮ الحاسبة العائمة",
+                        color = if (minimized) Color.White else palette.primaryAccent,
                         fontFamily = MonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
+                        fontSize = 12.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                onTapFeedback()
-                                onEnableSystemOverlay()
-                            },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenInNew,
-                                contentDescription = "تشغيل فوق جميع التطبيقات",
-                                tint = palette.secondaryAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         IconButton(
                             onClick = {
                                 onTapFeedback()
                                 minimized = !minimized
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
                         ) {
                             Icon(
                                 imageVector = if (minimized) Icons.Filled.OpenInFull else Icons.Filled.Remove,
                                 contentDescription = "تصغير/توسيع",
-                                tint = TextSecondary,
+                                tint = TextPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -153,7 +165,10 @@ fun FloatingMiniCalcOverlay(
                                 onTapFeedback()
                                 onClose()
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x22FB7185))
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
@@ -166,180 +181,196 @@ fun FloatingMiniCalcOverlay(
                 }
 
                 if (!minimized) {
-                    // System Overlay CTA Pill
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.secondaryAccent.copy(alpha = 0.14f))
-                            .border(1.dp, palette.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .clickable {
-                                onTapFeedback()
-                                onEnableSystemOverlay()
-                            }
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "تفعيل الظهور فوق التطبيقات الأخرى ↗",
-                            color = palette.secondaryAccent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
+                    // Crisp Solid Dark LCD Box cleanly placed between Top Header and Keypad
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        // Crisp Solid Dark LCD Box
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(Color(0xFF0E2036))
-                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .background(Color(0xFF0E2138))
+                                .border(1.dp, palette.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 11.dp, vertical = 9.dp)
                         ) {
                             Text(
                                 text = miniExpr.ifEmpty { "0" },
-                                color = TextSecondary,
+                                color = Color(0xFFCBD5E1),
                                 fontFamily = MonoFontFamily,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Start
                             )
-                            Spacer(modifier = Modifier.height(3.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(palette.secondaryAccent.copy(alpha = 0.16f))
-                                            .clickable {
-                                                onTapFeedback()
-                                                clipboard.setText(AnnotatedString(miniRes))
-                                                onInsertToMain(miniRes)
-                                                copiedBanner = true
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Icon(
-                                                imageVector = Icons.Filled.ContentCopy,
-                                                contentDescription = "نسخ وإدراج",
-                                                tint = palette.secondaryAccent,
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                            Text(
-                                                text = if (copiedBanner) "نُسخ" else "نسخ",
-                                                color = palette.secondaryAccent,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(palette.secondaryAccent.copy(alpha = 0.18f))
+                                        .border(1.dp, palette.secondaryAccent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onTapFeedback()
+                                            clipboard.setText(AnnotatedString(miniRes))
+                                            onInsertToMain(miniRes)
+                                            copiedBanner = true
                                         }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "نسخ وإدراج",
+                                            tint = palette.secondaryAccent,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (copiedBanner) "نُسخ ✓" else "نسخ",
+                                            color = palette.secondaryAccent,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = miniRes,
                                     color = Color.White,
                                     fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 19.sp,
+                                    fontSize = 20.sp,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
 
-                        val keyRows = listOf(
-                            listOf("C", "⌫", "(", ")", "÷"),
-                            listOf("7", "8", "9", "√", "×"),
-                            listOf("4", "5", "6", "^", "−"),
-                            listOf("1", "2", "3", ".", "+"),
-                            listOf("0", "π", "Ans", "=")
-                        )
-                        keyRows.forEach { row ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                row.forEach { key ->
-                                    val w = if (key == "=" || key == "0") 1.25f else 1f
-                                    val isEq = key == "="
-                                    val isClear = key == "C" || key == "⌫"
-                                    val isOp = key in listOf("÷", "×", "−", "+", "^", "√", "(", ")")
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(w)
-                                            .height(36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                if (isEq) Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
-                                                else Brush.verticalGradient(listOf(Color(0xFF172C45), Color(0xFF0E1D30)))
-                                            )
-                                            .border(
-                                                1.dp,
-                                                if (isEq) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
-                                                RoundedCornerShape(10.dp)
-                                            )
-                                            .clickable {
-                                                onTapFeedback()
-                                                copiedBanner = false
-                                                when (key) {
-                                                    "C" -> { miniExpr = ""; miniRes = "0" }
-                                                    "⌫" -> {
-                                                        miniExpr = miniExpr.dropLast(1)
-                                                        if (miniExpr.isEmpty()) {
-                                                            miniRes = "0"
-                                                        } else {
+                        // Clean 5-row keypad inside its own grouped Column
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            val keyRows = listOf(
+                                listOf("C", "⌫", "(", ")", "÷"),
+                                listOf("7", "8", "9", "√", "×"),
+                                listOf("4", "5", "6", "^", "−"),
+                                listOf("1", "2", "3", ".", "+"),
+                                listOf("0", "π", "Ans", "=")
+                            )
+                            keyRows.forEach { row ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    row.forEach { key ->
+                                        val w = if (key == "=" || key == "0") 1.25f else 1f
+                                        val isEq = key == "="
+                                        val isClear = key == "C" || key == "⌫"
+                                        val isOp = key in listOf("÷", "×", "−", "+", "^", "√", "(", ")")
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(w)
+                                                .height(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    if (isEq) Brush.horizontalGradient(listOf(palette.primaryAccent, palette.secondaryAccent))
+                                                    else Brush.verticalGradient(listOf(Color(0xFF172D47), Color(0xFF0E1D30)))
+                                                )
+                                                .border(
+                                                    1.dp,
+                                                    if (isEq) Color.White.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.22f),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                                .clickable {
+                                                    onTapFeedback()
+                                                    copiedBanner = false
+                                                    when (key) {
+                                                        "C" -> { miniExpr = ""; miniRes = "0" }
+                                                        "⌫" -> {
+                                                            miniExpr = miniExpr.dropLast(1)
+                                                            if (miniExpr.isEmpty()) {
+                                                                miniRes = "0"
+                                                            } else {
+                                                                ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)?.let { v ->
+                                                                    if (v.isFinite()) miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                                }
+                                                            }
+                                                        }
+                                                        "=" -> {
+                                                            val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)
+                                                            if (v == null || v.isNaN() || v.isInfinite()) {
+                                                                miniRes = "خطأ"
+                                                            } else {
+                                                                miniAns = v
+                                                                miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
+                                                            }
+                                                        }
+                                                        "√" -> miniExpr += "√("
+                                                        "÷" -> miniExpr += "/"
+                                                        "×" -> miniExpr += "*"
+                                                        "−" -> miniExpr += "-"
+                                                        else -> {
+                                                            miniExpr += key
                                                             ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)?.let { v ->
                                                                 if (v.isFinite()) miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
                                                             }
                                                         }
                                                     }
-                                                    "=" -> {
-                                                        val v = ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)
-                                                        if (v == null || v.isNaN() || v.isInfinite()) {
-                                                            miniRes = "خطأ"
-                                                        } else {
-                                                            miniAns = v
-                                                            miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
-                                                        }
-                                                    }
-                                                    "√" -> miniExpr += "√("
-                                                    "÷" -> miniExpr += "/"
-                                                    "×" -> miniExpr += "*"
-                                                    "−" -> miniExpr += "-"
-                                                    else -> {
-                                                        miniExpr += key
-                                                        ScientificMathEngine.evaluateDouble(miniExpr, angleUnit, miniAns)?.let { v ->
-                                                            if (v.isFinite()) miniRes = ScientificMathEngine.formatResult(v, decimalPlaces)
-                                                        }
-                                                    }
-                                                }
-                                            },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = key,
-                                            color = when {
-                                                isEq -> palette.canvasStart
-                                                isClear -> Color(0xFFFB7185)
-                                                isOp -> palette.primaryAccent
-                                                else -> TextPrimary
-                                            },
-                                            fontFamily = MonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = if (key == "Ans") 11.sp else 13.5.sp
-                                        )
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = key,
+                                                color = when {
+                                                    isEq -> palette.canvasStart
+                                                    isClear -> Color(0xFFFB7185)
+                                                    isOp -> palette.primaryAccent
+                                                    else -> TextPrimary
+                                                },
+                                                fontFamily = MonoFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = if (key == "Ans") 11.sp else 13.5.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+
+                    // System Overlay activation CTA cleanly placed at the bottom (never crowding the top)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(palette.secondaryAccent.copy(alpha = 0.16f))
+                            .border(1.dp, palette.secondaryAccent.copy(alpha = 0.55f), RoundedCornerShape(11.dp))
+                            .clickable {
+                                onTapFeedback()
+                                onEnableSystemOverlay()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = palette.secondaryAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "تشغيل فوق جميع التطبيقات",
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }

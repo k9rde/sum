@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -52,6 +55,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
 import com.example.ui.theme.*
@@ -60,11 +67,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -581,172 +590,260 @@ internal fun compareSemanticVersions(remote: String, local: String): Int {
     return 0
 }
 
-suspend fun checkHasNewerUpdateSilent(installedVersion: String, installedCode: Int): Boolean =
-    withContext(Dispatchers.IO) {
+suspend fun fetchLatestUpdateMetadata(
+    installedVersion: String,
+    installedCode: Int
+): Result<UpdateMetadata> = withContext(Dispatchers.IO) {
+    val client = OkHttpClient.Builder()
+        .cache(null)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    var pagesMeta: UpdateMetadata? = null
+    var ghMeta: UpdateMetadata? = null
+    var lastError: Exception? = null
+
+    try {
+        val ts = System.currentTimeMillis()
+        val req = Request.Builder()
+            .url("https://k9rde.github.io/sum/version.json?t=$ts")
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .header("Cache-Control", "no-cache, no-store, must-revalidate")
+            .header("Pragma", "no-cache")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string()
+            if (resp.isSuccessful && !body.isNullOrBlank()) {
+                val json = JSONObject(body)
+                val rVer = json.optString("versionName", installedVersion)
+                val rCode = json.optInt("versionCode", installedCode)
+                val rDate = json.optString("releaseDate", "2026-12-15")
+                val rSizeStr = json.optString("fileSize", "22.0 MB")
+                val rSizeMb = rSizeStr.replace("MB", "", ignoreCase = true).trim().toFloatOrNull() ?: 22.0f
+                val rUrl = json.optString("apkUrl", "https://k9rde.github.io/sum/sum.apk")
+                val changelogArr = json.optJSONArray("changelog") ?: JSONArray()
+                val logs = buildList {
+                    for (i in 0 until changelogArr.length()) {
+                        add(changelogArr.optString(i))
+                    }
+                    if (isEmpty()) {
+                        add("تحسينات شاملة على أداء وسرعة الاستجابة بمعدل 120Hz")
+                        add("تطوير واجهة Dark Liquid Glass وضبط الشفافية")
+                    }
+                }
+                val hasNew = compareSemanticVersions(rVer, installedVersion) > 0 || rCode > installedCode
+                pagesMeta = UpdateMetadata(
+                    versionName = if (rVer.startsWith("v")) rVer else "v$rVer",
+                    versionCode = rCode,
+                    releaseDate = rDate,
+                    fileSizeLabel = rSizeStr,
+                    totalSizeMb = rSizeMb,
+                    apkUrl = rUrl,
+                    changelog = logs,
+                    isUpdateAvailable = hasNew
+                )
+            }
+        }
+    } catch (e: Exception) {
+        lastError = e
+    }
+
+    // Always also check GitHub Releases API when Pages returned nothing OR lagged behind (no update seen yet)
+    if (pagesMeta == null || pagesMeta?.isUpdateAvailable == false) {
         try {
-            val client = OkHttpClient.Builder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .build()
             val ts = System.currentTimeMillis()
             val req = Request.Builder()
-                .url("https://k9rde.github.io/sum/version.json?t=$ts")
+                .url("https://api.github.com/repos/k9rde/sum/releases/latest?t=$ts")
+                .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Cache-Control", "no-cache, no-store, must-revalidate")
                 .header("Pragma", "no-cache")
+                .header("Accept", "application/vnd.github+json")
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string()
                 if (resp.isSuccessful && !body.isNullOrBlank()) {
                     val json = JSONObject(body)
-                    val rVer = json.optString("versionName", installedVersion)
-                    val rCode = json.optInt("versionCode", installedCode)
-                    return@withContext compareSemanticVersions(rVer, installedVersion) > 0 || rCode > installedCode
+                    val tag = json.optString("tag_name", installedVersion)
+                    val published = json.optString("published_at", "2026-12-15").take(10)
+                    val assets = json.optJSONArray("assets") ?: JSONArray()
+                    var apkUrl = pagesMeta?.apkUrl ?: "https://k9rde.github.io/sum/sum.apk"
+                    var sizeMb = pagesMeta?.totalSizeMb ?: 22.0f
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = asset.optString("browser_download_url", apkUrl)
+                            sizeMb = (asset.optLong("size", 22_000_000L) / (1024f * 1024f))
+                            break
+                        }
+                    }
+                    val releaseBody = json.optString("body", "")
+                        .lines()
+                        .map { it.trim().removePrefix("-").removePrefix("*").trim() }
+                        .filter { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
+                        .take(5)
+                        .ifEmpty { pagesMeta?.changelog ?: listOf("تحديث جديد متاح من المستودع الرسمي") }
+                    val hasNew = compareSemanticVersions(tag, installedVersion) > 0
+                    ghMeta = UpdateMetadata(
+                        versionName = if (tag.startsWith("v")) tag else "v$tag",
+                        versionCode = maxOf(pagesMeta?.versionCode ?: installedCode, installedCode),
+                        releaseDate = published,
+                        fileSizeLabel = String.format(Locale.US, "%.1f MB", sizeMb),
+                        totalSizeMb = sizeMb,
+                        apkUrl = apkUrl,
+                        changelog = releaseBody,
+                        isUpdateAvailable = hasNew
+                    )
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (lastError == null) lastError = e
         }
-        false
     }
 
+    val chosen = when {
+        ghMeta != null && pagesMeta != null -> {
+            if (compareSemanticVersions(ghMeta!!.versionName, pagesMeta!!.versionName) > 0) ghMeta!!
+            else pagesMeta!!
+        }
+        pagesMeta != null -> pagesMeta!!
+        ghMeta != null -> ghMeta!!
+        lastError != null -> return@withContext Result.failure(lastError!!)
+        else -> UpdateMetadata(
+            versionName = installedVersion,
+            versionCode = installedCode,
+            releaseDate = "2026-12-15",
+            fileSizeLabel = "22.0 MB",
+            totalSizeMb = 22.0f,
+            apkUrl = "https://k9rde.github.io/sum/sum.apk",
+            changelog = listOf(
+                "أنت تستخدم أحدث إصدار من تطبيق حاسبتي",
+                "تصميم كاسيو fx-991EX الكلاسيكي بواجهة Dark Liquid Glass"
+            ),
+            isUpdateAvailable = false
+        )
+    }
+
+    Result.success(chosen)
+}
+
+suspend fun checkHasNewerUpdateSilent(installedVersion: String, installedCode: Int): UpdateMetadata? {
+    val result = fetchLatestUpdateMetadata(installedVersion, installedCode)
+    return result.getOrNull()?.takeIf { it.isUpdateAvailable }
+}
+
+private fun isValidApkZipFile(file: File): Boolean {
+    if (!file.exists() || file.length() < 100_000L) return false
+    return runCatching {
+        FileInputStream(file).use { fis ->
+            val header = ByteArray(2)
+            fis.read(header) == 2 && header[0] == 'P'.code.toByte() && header[1] == 'K'.code.toByte()
+        }
+    }.getOrDefault(false)
+}
+
 @Composable
-fun UpdateModal(onDismiss: () -> Unit) {
+fun UpdateModal(
+    initialMetadata: UpdateMetadata? = null,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val installedVersion = "v${BuildConfig.VERSION_NAME}"
     val installedCode = BuildConfig.VERSION_CODE
 
-    var isChecking by remember { mutableStateOf(true) }
+    var isChecking by remember { mutableStateOf(initialMetadata == null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var metadata by remember { mutableStateOf<UpdateMetadata?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+    var metadata by remember { mutableStateOf(initialMetadata) }
 
     var isDownloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
     var downloadedMb by remember { mutableFloatStateOf(0f) }
     var downloadDone by remember { mutableStateOf(false) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var pendingInstallAfterPerm by remember { mutableStateOf(false) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun launchDirectApkInstaller(apkFile: File) {
+        errorMessage = null
+        infoMessage = null
+        if (!isValidApkZipFile(apkFile)) {
+            errorMessage = "ملف التحديث غير مكتمل أو تالف. اضغط إعادة التنزيل."
+            downloadDone = false
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            pendingInstallAfterPerm = true
+            infoMessage = "اسمح بتثبيت التطبيقات من هذا المصدر ثم ارجع ليكتمل التثبيت مباشرة"
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val launched = runCatching { context.startActivity(permIntent) }.isSuccess
+            if (!launched) {
+                errorMessage = "فعّل إذن تثبيت التطبيقات غير المعروفة من إعدادات الجهاز لتطبيق حاسبتي."
+            }
+            return
+        }
+
+        val apkUri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        }.getOrNull()
+
+        if (apkUri == null) {
+            errorMessage = "تعذر تجهيز ملف التثبيت المحلي."
+            return
+        }
+
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(apkUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val started = runCatching { context.startActivity(installIntent) }.isSuccess
+        if (!started) {
+            @Suppress("DEPRECATION")
+            val fallbackIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                data = apkUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            }
+            val fallbackOk = runCatching { context.startActivity(fallbackIntent) }.isSuccess
+            if (!fallbackOk) {
+                errorMessage = "تعذر فتح مثبّت الحزم على هذا الجهاز."
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingInstallAfterPerm) {
+                pendingInstallAfterPerm = false
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()) {
+                    downloadedApkFile?.let { launchDirectApkInstaller(it) }
+                } else {
+                    infoMessage = "ما زال إذن التثبيت غير مفعّل. فعّله واضغط تثبيت التحديث."
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun fetchUpdateInfo() {
         isChecking = true
         errorMessage = null
+        infoMessage = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val client = OkHttpClient.Builder()
-                    .connectTimeout(12, TimeUnit.SECONDS)
-                    .readTimeout(15, TimeUnit.SECONDS)
-                    .build()
-
-                try {
-                    val ts = System.currentTimeMillis()
-                    val req = Request.Builder()
-                        .url("https://k9rde.github.io/sum/version.json?t=$ts")
-                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                        .header("Pragma", "no-cache")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        val body = resp.body?.string()
-                        if (resp.isSuccessful && !body.isNullOrBlank()) {
-                            val json = JSONObject(body)
-                            val rVer = json.optString("versionName", installedVersion)
-                            val rCode = json.optInt("versionCode", installedCode)
-                            val rDate = json.optString("releaseDate", "2026-12-08")
-                            val rSizeStr = json.optString("fileSize", "18.4 MB")
-                            val rSizeMb = rSizeStr.replace("MB", "", ignoreCase = true).trim().toFloatOrNull() ?: 18.4f
-                            val rUrl = json.optString("apkUrl", "https://k9rde.github.io/sum/sum.apk")
-                            val changelogArr = json.optJSONArray("changelog") ?: JSONArray()
-                            val logs = buildList {
-                                for (i in 0 until changelogArr.length()) {
-                                    add(changelogArr.optString(i))
-                                }
-                                if (isEmpty()) {
-                                    add("تحسينات شاملة على أداء وسرعة الاستجابة بمعدل 120Hz")
-                                    add("تطوير واجهة Dark Liquid Glass وضبط الشفافية")
-                                }
-                            }
-                            val hasNew = compareSemanticVersions(rVer, installedVersion) > 0 || rCode > installedCode
-                            return@withContext Result.success(
-                                UpdateMetadata(
-                                    versionName = if (rVer.startsWith("v")) rVer else "v$rVer",
-                                    versionCode = rCode,
-                                    releaseDate = rDate,
-                                    fileSizeLabel = rSizeStr,
-                                    totalSizeMb = rSizeMb,
-                                    apkUrl = rUrl,
-                                    changelog = logs,
-                                    isUpdateAvailable = hasNew
-                                )
-                            )
-                        }
-                    }
-                } catch (_: Exception) {
-                }
-
-                try {
-                    val req = Request.Builder()
-                        .url("https://api.github.com/repos/k9rde/sum/releases/latest")
-                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                        .header("Pragma", "no-cache")
-                        .header("Accept", "application/vnd.github+json")
-                        .build()
-                    client.newCall(req).execute().use { resp ->
-                        val body = resp.body?.string()
-                        if (resp.isSuccessful && !body.isNullOrBlank()) {
-                            val json = JSONObject(body)
-                            val tag = json.optString("tag_name", installedVersion)
-                            val published = json.optString("published_at", "2026-12-08").take(10)
-                            val assets = json.optJSONArray("assets") ?: JSONArray()
-                            var apkUrl = "https://k9rde.github.io/sum/sum.apk"
-                            var sizeMb = 18.4f
-                            for (i in 0 until assets.length()) {
-                                val asset = assets.optJSONObject(i) ?: continue
-                                val name = asset.optString("name", "")
-                                if (name.endsWith(".apk")) {
-                                    apkUrl = asset.optString("browser_download_url", apkUrl)
-                                    sizeMb = (asset.optLong("size", 19_293_798L) / (1024f * 1024f))
-                                    break
-                                }
-                            }
-                            val releaseBody = json.optString("body", "")
-                                .lines()
-                                .map { it.trim().removePrefix("-").removePrefix("*").trim() }
-                                .filter { it.isNotBlank() }
-                                .take(4)
-                                .ifEmpty { listOf("تحديث جديد من مستودع GitHub الرسمي") }
-                            val hasNew = compareSemanticVersions(tag, installedVersion) > 0
-                            return@withContext Result.success(
-                                UpdateMetadata(
-                                    versionName = if (tag.startsWith("v")) tag else "v$tag",
-                                    versionCode = installedCode,
-                                    releaseDate = published,
-                                    fileSizeLabel = String.format(Locale.US, "%.1f MB", sizeMb),
-                                    totalSizeMb = sizeMb,
-                                    apkUrl = apkUrl,
-                                    changelog = releaseBody,
-                                    isUpdateAvailable = hasNew
-                                )
-                            )
-                        }
-                    }
-                } catch (e: Exception) {
-                    return@withContext Result.failure<UpdateMetadata>(e)
-                }
-
-                Result.success(
-                    UpdateMetadata(
-                        versionName = installedVersion,
-                        versionCode = installedCode,
-                        releaseDate = "2026-12-08",
-                        fileSizeLabel = "18.4 MB",
-                        totalSizeMb = 18.4f,
-                        apkUrl = "https://k9rde.github.io/sum/sum.apk",
-                        changelog = listOf(
-                            "أنت تستخدم أحدث إصدار من تطبيق حاسبتي",
-                            "تصميم كاسيو fx-991EX الكلاسيكي بواجهة Dark Liquid Glass"
-                        ),
-                        isUpdateAvailable = false
-                    )
-                )
-            }
-
+            val result = fetchLatestUpdateMetadata(installedVersion, installedCode)
             result.onSuccess {
                 metadata = it
                 isChecking = false
@@ -758,7 +855,9 @@ fun UpdateModal(onDismiss: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
-        fetchUpdateInfo()
+        if (initialMetadata == null) {
+            fetchUpdateInfo()
+        }
     }
 
     fun startRealDownload(meta: UpdateMetadata) {
@@ -767,12 +866,21 @@ fun UpdateModal(onDismiss: () -> Unit) {
         downloadDone = false
         downloadProgress = 0f
         downloadedMb = 0f
+        downloadedApkFile = null
         errorMessage = null
+        infoMessage = null
+
+        val updatesDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+        val outFile = File(updatesDir, "sum-update.apk")
 
         downloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    if (outFile.exists()) outFile.delete()
                     val client = OkHttpClient.Builder()
+                        .cache(null)
+                        .followRedirects(true)
+                        .followSslRedirects(true)
                         .connectTimeout(20, TimeUnit.SECONDS)
                         .readTimeout(60, TimeUnit.SECONDS)
                         .build()
@@ -780,11 +888,11 @@ fun UpdateModal(onDismiss: () -> Unit) {
                     val separator = if (meta.apkUrl.contains("?")) "&" else "?"
                     val req = Request.Builder()
                         .url("${meta.apkUrl}${separator}t=$ts")
+                        .cacheControl(CacheControl.FORCE_NETWORK)
                         .header("Cache-Control", "no-cache, no-store, must-revalidate")
                         .header("Pragma", "no-cache")
                         .build()
 
-                    val outFile = File(context.cacheDir, "sum-update.apk")
                     client.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                         val body = resp.body ?: throw IllegalStateException("Empty APK stream")
@@ -813,17 +921,21 @@ fun UpdateModal(onDismiss: () -> Unit) {
                             }
                         }
                     }
+                    if (!isValidApkZipFile(outFile)) {
+                        throw IllegalStateException("Invalid APK file")
+                    }
                 }
+                downloadedApkFile = outFile
                 downloadProgress = 1f
                 downloadDone = true
                 isDownloading = false
             } catch (_: CancellationException) {
-                runCatching { File(context.cacheDir, "sum-update.apk").delete() }
+                runCatching { outFile.delete() }
                 isDownloading = false
             } catch (_: Exception) {
-                runCatching { File(context.cacheDir, "sum-update.apk").delete() }
+                runCatching { outFile.delete() }
                 isDownloading = false
-                errorMessage = "فشل تنزيل ملف التحديث. يمكنك التحميل من المتصفح."
+                errorMessage = "تعذر تنزيل ملف التحديث. تحقق من الاتصال وأعد المحاولة."
             }
         }
     }
@@ -979,6 +1091,15 @@ fun UpdateModal(onDismiss: () -> Unit) {
                     )
                 }
 
+                infoMessage?.let { info ->
+                    Text(
+                        text = info,
+                        color = CyanAccent,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
                 metadata?.let { meta ->
                     Column(
                         modifier = Modifier
@@ -1037,11 +1158,18 @@ fun UpdateModal(onDismiss: () -> Unit) {
                         )
                     }
 
-                    if (errorMessage != null) {
+                    if (errorMessage != null && !downloadDone) {
                         GlowingGradientButton(
                             text = "إعادة المحاولة",
                             icon = Icons.Filled.Refresh,
-                            onClick = { fetchUpdateInfo() },
+                            onClick = {
+                                val currentMeta = metadata
+                                if (currentMeta?.isUpdateAvailable == true) {
+                                    startRealDownload(currentMeta)
+                                } else {
+                                    fetchUpdateInfo()
+                                }
+                            },
                             modifier = Modifier.weight(1.2f)
                         )
                     } else if (downloadDone) {
@@ -1049,14 +1177,9 @@ fun UpdateModal(onDismiss: () -> Unit) {
                             text = "تثبيت التحديث",
                             icon = Icons.Filled.InstallMobile,
                             onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse(metadata?.apkUrl ?: "https://k9rde.github.io/sum/sum.apk")
-                                        )
-                                    )
-                                }
+                                val apkFile = downloadedApkFile
+                                    ?: File(File(context.cacheDir, "updates"), "sum-update.apk")
+                                launchDirectApkInstaller(apkFile)
                             },
                             modifier = Modifier.weight(1.3f)
                         )

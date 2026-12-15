@@ -185,36 +185,45 @@ class FloatingCalculatorService : Service() {
             (palette.secondaryAccent.blue * 255).toInt()
         )
 
-        // Expanded Card
+        // Expanded Card (100% solid dark navy so underlying apps never bleed through)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#F50A1828"), Color.parseColor("#FA050B16"))
+                intArrayOf(Color.parseColor("#FF09182A"), Color.parseColor("#FF040A14"))
             ).apply {
                 cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), accentColor)
+                setStroke(dp(1) + 1, accentColor)
             }
-            setPadding(dp(10), dp(8), dp(10), dp(10))
-            elevation = dp(12).toFloat()
-            layoutParams = FrameLayout.LayoutParams(dp(276), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(11), dp(10), dp(11), dp(11))
+            elevation = dp(14).toFloat()
+            layoutParams = FrameLayout.LayoutParams(dp(284), ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // Top Drag Header
+        // Dedicated Top Drag Header Pill (clearly separated above LCD & buttons)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(2), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#FF10243C"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(1, Color.parseColor("#2EFFFFFF"))
+            }
+            setPaddingRelative(dp(10), dp(7), dp(8), dp(7))
         }
         val titleTv = TextView(this).apply {
-            text = "⋮⋮  حاسبة عائمة"
+            text = "⋮⋮ الحاسبة العائمة"
             setTextColor(accentColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val minBtn = createHeaderChip("—", Color.parseColor("#E2E8F0")) {
+        val minBtn = createHeaderChip("—", Color.parseColor("#F8FAFC")) {
             playTap()
             setMinimizedState(true)
         }
@@ -223,29 +232,32 @@ class FloatingCalculatorService : Service() {
             stopSelf()
         }
         header.addView(titleTv)
+        header.addView(SpacerView(dp(6)))
         header.addView(minBtn)
         header.addView(SpacerView(dp(6)))
         header.addView(closeBtn)
         attachDragTouch(header)
         card.addView(header)
+        card.addView(SpacerView(0, dp(8)))
 
-        // LCD Box (Crisp dark backing — no text bleed-through)
+        // Crisp Solid Dark LCD Box (sits cleanly above keypad)
         val lcdBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#FF0E2036"))
+                setColor(Color.parseColor("#FF0E2138"))
                 cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), Color.parseColor("#4D38BDF8"))
+                setStroke(dp(1), Color.parseColor("#7338BDF8"))
             }
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(dp(11), dp(8), dp(11), dp(8))
         }
 
         val exprTv = TextView(this).apply {
             text = "0"
-            setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             typeface = Typeface.MONOSPACE
+            includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.START
             gravity = Gravity.START
@@ -262,12 +274,13 @@ class FloatingCalculatorService : Service() {
             setTextColor(secondaryColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.DEFAULT_BOLD
+            includeFontPadding = false
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#222DD4BF"))
                 cornerRadius = dp(8).toFloat()
                 setStroke(1, secondaryColor)
             }
-            setPadding(dp(8), dp(3), dp(8), dp(3))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 playTap()
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -283,6 +296,7 @@ class FloatingCalculatorService : Service() {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            includeFontPadding = false
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             gravity = Gravity.END
@@ -291,6 +305,7 @@ class FloatingCalculatorService : Service() {
         resView = resTv
 
         resRow.addView(copyTv)
+        resRow.addView(SpacerView(dp(8)))
         resRow.addView(resTv)
         lcdBox.addView(exprTv)
         lcdBox.addView(resRow)
@@ -342,9 +357,10 @@ class FloatingCalculatorService : Service() {
                             if (isEq) Color.parseColor("#80FFFFFF") else Color.parseColor("#38FFFFFF")
                         )
                     }
-                    layoutParams = LinearLayout.LayoutParams(0, dp(38), weight).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, dp(40), weight).apply {
                         if (idx < row.lastIndex) rightMargin = dp(4)
                     }
+                    includeFontPadding = false
                     setOnClickListener {
                         playTap()
                         handleMiniKey(key)
@@ -497,8 +513,11 @@ class FloatingCalculatorService : Service() {
                     val dx = event.rawX - touchX
                     val dy = event.rawY - touchY
                     if (abs(dx) > 6 || abs(dy) > 6) moved = true
-                    layoutParams.x = initX + dx.toInt()
-                    layoutParams.y = initY + dy.toInt()
+                    val dm = resources.displayMetrics
+                    val minTop = dp(32)
+                    val maxTop = (dm.heightPixels - dp(120)).coerceAtLeast(minTop)
+                    layoutParams.x = (initX + dx.toInt()).coerceIn(-dp(40), (dm.widthPixels - dp(80)).coerceAtLeast(0))
+                    layoutParams.y = (initY + dy.toInt()).coerceIn(minTop, maxTop)
                     runCatching {
                         rootContainer?.let { windowManager.updateViewLayout(it, layoutParams) }
                     }
