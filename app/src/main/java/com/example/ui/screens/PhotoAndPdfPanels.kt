@@ -3,7 +3,9 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -13,7 +15,7 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
-import android.provider.MediaStore
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,7 +54,11 @@ import com.example.ui.CalculatorViewModel
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlowingGradientButton
 import com.example.ui.components.LiquidGlassSwitch
+import com.example.ui.components.SkeletonShimmerCard
 import com.example.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
@@ -73,23 +79,23 @@ fun PhotoSolvePanel(
         }
     }
 
-    // Zero-permission Photo Picker (Google Play Policy compliant)
+    val scope = rememberCoroutineScope()
+
+    // Zero-permission Photo Picker (Google Play Policy compliant) with downsampling for fast low-RAM OCR
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            runCatching {
-                val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val src = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(src) { decoder, _, _ ->
-                        decoder.isMutableRequired = true
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    decodeSampledBitmap(context, uri, maxDimPx = 1600)
                 }
-                previewBitmap = bmp
-                viewModel.solveMathFromPhoto(bmp)
+                if (decoded != null) {
+                    previewBitmap = decoded
+                    viewModel.solveMathFromPhoto(decoded)
+                } else {
+                    viewModel.showToast("تعذر فتح الصورة المختارة. جرّب صورة أخرى.")
+                }
             }
         }
     }
@@ -206,13 +212,10 @@ fun PhotoSolvePanel(
                 )
             }
             PhotoMathUiState.Loading -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = palette.primaryAccent, strokeWidth = 2.5.dp)
-                    Text("جاري قراءة المعادلة محلياً وحلها...", color = palette.primaryAccent, style = MaterialTheme.typography.bodyMedium)
-                }
+                SkeletonShimmerCard(
+                    statusLabel = "جاري قراءة المعادلة محلياً وحلها...",
+                    lines = 3
+                )
             }
             is PhotoMathUiState.Error -> {
                 Column(
@@ -558,13 +561,10 @@ fun PdfExportPanel(
                 )
             }
             PdfExportUiState.Generating -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = palette.primaryAccent, strokeWidth = 2.5.dp)
-                    Text("جاري تنسيق صفحات PDF والرسوم البيانية...", color = palette.primaryAccent, style = MaterialTheme.typography.bodyMedium)
-                }
+                SkeletonShimmerCard(
+                    statusLabel = "جاري تنسيق صفحات PDF والرسوم البيانية...",
+                    lines = 3
+                )
             }
             is PdfExportUiState.Error -> {
                 Column(
@@ -788,3 +788,46 @@ private fun printPdfFile(context: Context, file: File, jobName: String) {
     }
     printManager.print(jobName, adapter, null)
 }
+
+/**
+ * Decodes a user-selected photo downsampled to at most [maxDimPx] on its longest edge,
+ * preventing OOM crashes and speeding up offline OCR on high-megapixel phone cameras.
+ */
+private fun decodeSampledBitmap(
+    context: Context,
+    uri: Uri,
+    maxDimPx: Int = 1600
+): Bitmap? = runCatching {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val src = ImageDecoder.createSource(context.contentResolver, uri)
+        ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val w = info.size.width
+            val h = info.size.height
+            val longest = maxOf(w, h)
+            if (longest > maxDimPx && longest > 0) {
+                val scale = maxDimPx.toFloat() / longest.toFloat()
+                decoder.setTargetSize(
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1)
+                )
+            }
+        }
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        }
+        var sample = 1
+        val longest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (longest / sample > maxDimPx) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, opts)
+        }
+    }
+}.onFailure { err ->
+    Log.w("PhotoSolvePanel", "Failed to decode photo URI", err)
+}.getOrNull()

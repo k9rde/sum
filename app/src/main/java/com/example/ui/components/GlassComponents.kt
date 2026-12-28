@@ -8,6 +8,7 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -65,6 +66,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
 import com.example.ui.theme.*
+import com.example.util.AppSecurityAndPerf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -594,17 +596,33 @@ internal fun compareSemanticVersions(remote: String, local: String): Int {
     return 0
 }
 
+private const val UPDATE_TAG = "HasibatiUpdater"
+private const val DEFAULT_APK_URL = "https://k9rde.github.io/sum/sum.apk"
+private val manualUpdateCheckCooldown = AppSecurityAndPerf.ActionCooldown(10_000L)
+
+private val sharedUpdateClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .cache(null)
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .addNetworkInterceptor { chain ->
+            val req = chain.request()
+            val reqUrl = req.url.toString()
+            if (!AppSecurityAndPerf.isTrustedUpdateUrl(reqUrl)) {
+                throw SecurityException("Untrusted update host blocked")
+            }
+            chain.proceed(req)
+        }
+        .build()
+}
+
 suspend fun fetchLatestUpdateMetadata(
     installedVersion: String,
     installedCode: Int
 ): Result<UpdateMetadata> = withContext(Dispatchers.IO) {
-    val client = OkHttpClient.Builder()
-        .cache(null)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    val client = sharedUpdateClient
 
     var pagesMeta: UpdateMetadata? = null
     var ghMeta: UpdateMetadata? = null
@@ -627,7 +645,8 @@ suspend fun fetchLatestUpdateMetadata(
                 val rDate = json.optString("releaseDate", "2026-12-15")
                 val rSizeStr = json.optString("fileSize", "22.0 MB")
                 val rSizeMb = rSizeStr.replace("MB", "", ignoreCase = true).trim().toFloatOrNull() ?: 22.0f
-                val rUrl = json.optString("apkUrl", "https://k9rde.github.io/sum/sum.apk")
+                val rawUrl = json.optString("apkUrl", DEFAULT_APK_URL)
+                val rUrl = if (AppSecurityAndPerf.isTrustedUpdateUrl(rawUrl)) rawUrl else DEFAULT_APK_URL
                 val changelogArr = json.optJSONArray("changelog") ?: JSONArray()
                 val logs = buildList {
                     for (i in 0 until changelogArr.length()) {
@@ -652,6 +671,7 @@ suspend fun fetchLatestUpdateMetadata(
             }
         }
     } catch (e: Exception) {
+        Log.w(UPDATE_TAG, "version.json check failed", e)
         lastError = e
     }
 
@@ -679,7 +699,10 @@ suspend fun fetchLatestUpdateMetadata(
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name", "")
                         if (name.endsWith(".apk", ignoreCase = true)) {
-                            apkUrl = asset.optString("browser_download_url", apkUrl)
+                            val candidate = asset.optString("browser_download_url", apkUrl)
+                            if (AppSecurityAndPerf.isTrustedUpdateUrl(candidate)) {
+                                apkUrl = candidate
+                            }
                             sizeMb = (asset.optLong("size", 22_000_000L) / (1024f * 1024f))
                             break
                         }
@@ -704,6 +727,7 @@ suspend fun fetchLatestUpdateMetadata(
                 }
             }
         } catch (e: Exception) {
+            Log.w(UPDATE_TAG, "GitHub releases check failed", e)
             if (lastError == null) lastError = e
         }
     }
@@ -715,7 +739,10 @@ suspend fun fetchLatestUpdateMetadata(
         }
         pagesMeta != null -> pagesMeta!!
         ghMeta != null -> ghMeta!!
-        lastError != null -> return@withContext Result.failure(lastError!!)
+        lastError != null -> {
+            val err = lastError
+            return@withContext Result.failure(err)
+        }
         else -> UpdateMetadata(
             versionName = installedVersion,
             versionCode = installedCode,
@@ -926,7 +953,12 @@ fun UpdateModal(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun fetchUpdateInfo() {
+    fun fetchUpdateInfo(bypassCooldown: Boolean = false) {
+        if (!bypassCooldown && !manualUpdateCheckCooldown.tryAcquire()) {
+            val waitSec = ((manualUpdateCheckCooldown.remainingMs() + 999L) / 1000L).coerceAtLeast(1L)
+            infoMessage = "انتظر $waitSec ثانية قبل إعادة الفحص لتجنب الضغط على الخادم."
+            return
+        }
         isChecking = true
         errorMessage = null
         infoMessage = null
@@ -944,7 +976,7 @@ fun UpdateModal(
 
     LaunchedEffect(Unit) {
         if (initialMetadata == null) {
-            fetchUpdateInfo()
+            fetchUpdateInfo(bypassCooldown = true)
         }
     }
 
@@ -961,30 +993,39 @@ fun UpdateModal(
         val updatesDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
         val outFile = File(updatesDir, "sum-update.apk")
 
+        val safeUrl = if (AppSecurityAndPerf.isTrustedUpdateUrl(meta.apkUrl)) {
+            meta.apkUrl
+        } else {
+            errorMessage = "تم رفض رابط تحديث غير موثوق."
+            isDownloading = false
+            return
+        }
+
         downloadJob = scope.launch {
             try {
                 withContext(Dispatchers.IO) {
                     if (outFile.exists()) outFile.delete()
-                    val client = OkHttpClient.Builder()
-                        .cache(null)
-                        .followRedirects(true)
-                        .followSslRedirects(true)
-                        .connectTimeout(20, TimeUnit.SECONDS)
-                        .readTimeout(60, TimeUnit.SECONDS)
-                        .build()
                     val ts = System.currentTimeMillis()
-                    val separator = if (meta.apkUrl.contains("?")) "&" else "?"
+                    val separator = if (safeUrl.contains("?")) "&" else "?"
                     val req = Request.Builder()
-                        .url("${meta.apkUrl}${separator}t=$ts")
+                        .url("${safeUrl}${separator}t=$ts")
                         .cacheControl(CacheControl.FORCE_NETWORK)
                         .header("Cache-Control", "no-cache, no-store, must-revalidate")
                         .header("Pragma", "no-cache")
                         .build()
 
-                    client.newCall(req).execute().use { resp ->
+                    sharedUpdateClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                        val finalUrl = resp.request.url.toString()
+                        if (!AppSecurityAndPerf.isTrustedUpdateUrl(finalUrl)) {
+                            throw SecurityException("Untrusted redirect blocked")
+                        }
                         val body = resp.body ?: throw IllegalStateException("Empty APK stream")
-                        val totalBytes = body.contentLength().takeIf { it > 0 }
+                        val contentLen = body.contentLength()
+                        if (contentLen > AppSecurityAndPerf.MAX_APK_DOWNLOAD_BYTES) {
+                            throw IllegalStateException("APK exceeds max allowed size")
+                        }
+                        val totalBytes = contentLen.takeIf { it > 0 }
                             ?: (meta.totalSizeMb * 1024f * 1024f).toLong().coerceAtLeast(1L)
                         body.byteStream().use { input ->
                             FileOutputStream(outFile).use { output ->
@@ -993,8 +1034,11 @@ fun UpdateModal(
                                 var totalRead = 0L
                                 var lastUiUpdate = 0L
                                 while (input.read(buffer).also { bytesRead = it } != -1) {
-                                    output.write(buffer, 0, bytesRead)
                                     totalRead += bytesRead
+                                    if (totalRead > AppSecurityAndPerf.MAX_APK_DOWNLOAD_BYTES) {
+                                        throw IllegalStateException("APK stream exceeded max allowed size")
+                                    }
+                                    output.write(buffer, 0, bytesRead)
                                     val now = System.currentTimeMillis()
                                     if (now - lastUiUpdate >= 50L || totalRead >= totalBytes) {
                                         lastUiUpdate = now
@@ -1020,7 +1064,8 @@ fun UpdateModal(
             } catch (_: CancellationException) {
                 runCatching { outFile.delete() }
                 isDownloading = false
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(UPDATE_TAG, "APK download failed", e)
                 runCatching { outFile.delete() }
                 isDownloading = false
                 errorMessage = "تعذر تنزيل ملف التحديث. تحقق من الاتصال وأعد المحاولة."
@@ -1113,13 +1158,9 @@ fun UpdateModal(
                 }
 
                 if (isChecking) {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape),
-                        color = CyanAccent,
-                        trackColor = Color.White.copy(alpha = 0.08f)
+                    SkeletonShimmerCard(
+                        statusLabel = "جاري فحص أحدث إصدار وملاحظات التحديث...",
+                        lines = 3
                     )
                 } else if (isDownloading || downloadDone) {
                     val totalMb = metadata?.totalSizeMb ?: 18.4f

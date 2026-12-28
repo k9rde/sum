@@ -7,9 +7,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -25,6 +27,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
@@ -37,9 +41,28 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassKeySurface
 import com.example.ui.components.GlowingGradientButton
 import com.example.ui.theme.*
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private enum class HistoryModeFilter(val labelAr: String) {
+    ALL("الكل"),
+    SCIENTIFIC("علمي"),
+    SCAN("مسح بالصور"),
+    GRAPH("رسم"),
+    OTHER("أخرى")
+}
+
+private fun matchesModeFilter(mode: String, filter: HistoryModeFilter): Boolean = when (filter) {
+    HistoryModeFilter.ALL -> true
+    HistoryModeFilter.SCIENTIFIC -> mode.contains("Casio", ignoreCase = true) || mode.contains("علمي") || mode.contains("HP", ignoreCase = true)
+    HistoryModeFilter.SCAN -> mode.contains("مسح") || mode.contains("صور") || mode.contains("SCAN", ignoreCase = true)
+    HistoryModeFilter.GRAPH -> mode.contains("رسم") || mode.contains("GRAPH", ignoreCase = true) || mode.contains("3D", ignoreCase = true)
+    HistoryModeFilter.OTHER -> !matchesModeFilter(mode, HistoryModeFilter.SCIENTIFIC) &&
+        !matchesModeFilter(mode, HistoryModeFilter.SCAN) &&
+        !matchesModeFilter(mode, HistoryModeFilter.GRAPH)
+}
 
 @Composable
 fun HistoryScreen(
@@ -50,30 +73,62 @@ fun HistoryScreen(
     val context = LocalContext.current
 
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(HistoryModeFilter.ALL) }
+    var visibleCount by remember { mutableIntStateOf(30) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
     var pasteText by remember { mutableStateOf("") }
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            delay(140L)
+            debouncedQuery = searchQuery.trim()
+        }
+        visibleCount = 30
+    }
+
+    LaunchedEffect(selectedFilter) {
+        visibleCount = 30
+    }
 
     val importFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            runCatching {
+            val content = runCatching {
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            }.getOrNull()?.let { content ->
+            }.getOrNull()
+            if (content != null) {
                 val count = viewModel.importHistory(content)
-                statusBanner = if (count > 0) "تم استيراد $count عملية بنجاح" else "تنسيق الملف غير صالح"
+                val msg = if (count > 0) "تم استيراد $count عملية بنجاح" else "تنسيق الملف غير صالح"
+                statusBanner = msg
+                viewModel.showToast(msg)
+            } else {
+                val msg = "تعذر قراءة الملف المحدد"
+                statusBanner = msg
+                viewModel.showToast(msg)
             }
         }
     }
 
-    val filtered = remember(history, searchQuery) {
-        if (searchQuery.isBlank()) history
-        else history.filter {
-            it.expression.contains(searchQuery, ignoreCase = true) ||
-                it.result.contains(searchQuery, ignoreCase = true) ||
-                it.mode.contains(searchQuery, ignoreCase = true)
+    val filtered by remember(history, debouncedQuery, selectedFilter) {
+        derivedStateOf {
+            history.filter { item ->
+                val matchesFilter = matchesModeFilter(item.mode, selectedFilter)
+                if (!matchesFilter) return@filter false
+                if (debouncedQuery.isBlank()) true
+                else item.expression.contains(debouncedQuery, ignoreCase = true) ||
+                    item.result.contains(debouncedQuery, ignoreCase = true) ||
+                    item.mode.contains(debouncedQuery, ignoreCase = true)
+            }
         }
+    }
+
+    val pagedItems by remember(filtered, visibleCount) {
+        derivedStateOf { filtered.take(visibleCount) }
     }
 
     if (showImportDialog) {
@@ -132,46 +187,50 @@ fun HistoryScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 10.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF0D243A))
-                        .border(1.5.dp, CyanAccent, CircleShape)
-                        .clickable { viewModel.selectTab("settings") }
-                        .testTag("history_back_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "العودة للإعدادات",
-                        tint = Color.White,
-                        modifier = Modifier.size(25.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "سجل العمليات",
-                        color = TextPrimary,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF0D243A))
+                            .border(1.5.dp, CyanAccent, CircleShape)
+                            .clickable { viewModel.selectTab("settings") }
+                            .testTag("history_back_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "العودة للإعدادات",
+                            tint = Color.White,
+                            modifier = Modifier.size(25.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "سجل العمليات",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
+                        )
                     Text(
                         text = "اضغط على أي عملية لإعادتها للحاسبة",
                         color = TextSecondary,
@@ -231,6 +290,40 @@ fun HistoryScreen(
                 .fillMaxWidth()
                 .testTag("history_search_input")
         )
+
+        // Mode Filter Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HistoryModeFilter.entries.forEach { filter ->
+                val selected = filter == selectedFilter
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (selected) CyanAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) CyanAccent else Color.White.copy(alpha = 0.14f)
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { selectedFilter = filter }
+                        .testTag("history_filter_${filter.name.lowercase()}")
+                ) {
+                    Text(
+                        text = filter.labelAr,
+                        color = if (selected) CyanAccent else TextPrimary,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
 
         // Export / Import Action Row
         Row(
@@ -302,13 +395,23 @@ fun HistoryScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(msg, color = TealAccent, style = MaterialTheme.typography.bodyMedium)
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "إغلاق",
-                    tint = TealAccent,
-                    modifier = Modifier.size(18.dp).clickable { statusBanner = null }
+                Text(
+                    msg,
+                    color = TealAccent,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
                 )
+                IconButton(
+                    onClick = { statusBanner = null },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "إغلاق",
+                        tint = TealAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
 
@@ -337,18 +440,41 @@ fun HistoryScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = if (searchQuery.isEmpty()) "لا توجد عمليات محفوظة بعد" else "لا توجد نتائج مطابقة",
+                            text = if (debouncedQuery.isEmpty() && selectedFilter == HistoryModeFilter.ALL) {
+                                "لا توجد عمليات محفوظة بعد"
+                            } else {
+                                "لا توجد نتائج مطابقة"
+                            },
                             color = TextPrimary,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "ستظهر جميع حساباتك العلمية هنا تلقائياً",
+                            text = if (debouncedQuery.isEmpty() && selectedFilter == HistoryModeFilter.ALL) {
+                                "ستظهر جميع حساباتك العلمية هنا تلقائياً"
+                            } else {
+                                "جرّب كلمة بحث أخرى أو غيّر عامل التصفية"
+                            },
                             color = TextSecondary,
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center
                         )
+                        if (debouncedQuery.isNotEmpty() || selectedFilter != HistoryModeFilter.ALL) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    debouncedQuery = ""
+                                    selectedFilter = HistoryModeFilter.ALL
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.55f)),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("عرض الكل", color = CyanAccent, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
             }
@@ -358,7 +484,7 @@ fun HistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(filtered, key = { it.id }) { item ->
+                items(pagedItems, key = { it.id }) { item ->
                     HistoryRecordCard(
                         item = item,
                         glassOpacity = glassOpacity,
@@ -366,7 +492,27 @@ fun HistoryScreen(
                         onDelete = { viewModel.deleteRecord(item.id) }
                     )
                 }
+                if (filtered.size > pagedItems.size) {
+                    item(key = "load_more_footer") {
+                        OutlinedButton(
+                            onClick = { visibleCount += 30 },
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("history_load_more_button")
+                        ) {
+                            Text(
+                                text = "عرض المزيد (${filtered.size - pagedItems.size} عملية إضافية)",
+                                color = CyanAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
+        }
         }
     }
 }

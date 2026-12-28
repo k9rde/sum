@@ -295,4 +295,91 @@ class ExampleUnitTest {
         assertEquals(0, com.example.ui.components.compareSemanticVersions("v1.1.0", "1.1.0"))
         assertTrue(com.example.ui.components.compareSemanticVersions("1.0.9", "1.1.0") < 0)
     }
+
+    @Test
+    fun quaternion_identityNormalizationAndRotation() {
+        val (ix, iy, iz) = Quaternion.IDENTITY.rotate(2f, -3f, 4f)
+        assertEquals(2f, ix, 1e-5f)
+        assertEquals(-3f, iy, 1e-5f)
+        assertEquals(4f, iz, 1e-5f)
+
+        val unnorm = Quaternion(2f, 0f, 0f, 0f).normalized()
+        assertEquals(1f, unnorm.w, 1e-5f)
+
+        val rotZ90 = Quaternion.fromAxisAngle(0f, 0f, 1f, (kotlin.math.PI / 2.0).toFloat())
+        val (rx, ry, rz) = rotZ90.rotate(1f, 0f, 0f)
+        assertEquals(0f, rx, 1e-4f)
+        assertEquals(1f, ry, 1e-4f)
+        assertEquals(0f, rz, 1e-4f)
+
+        val rotChain = (rotZ90 * rotZ90).normalized()
+        val (rx2, ry2, rz2) = rotChain.rotate(1f, 0f, 0f)
+        assertEquals(-1f, rx2, 1e-4f)
+        assertEquals(0f, ry2, 1e-4f)
+        assertEquals(0f, rz2, 1e-4f)
+    }
+
+    @Test
+    fun acesToneMapping_isBoundedAndMonotonic() {
+        val neg = acesToneMapChannel(-1f)
+        val zero = acesToneMapChannel(0f)
+        val mid = acesToneMapChannel(0.5f)
+        val one = acesToneMapChannel(1f)
+        val bright = acesToneMapChannel(10f)
+
+        assertEquals(0f, neg, 1e-6f)
+        assertEquals(0f, zero, 1e-6f)
+        assertTrue(mid in zero..one)
+        assertTrue(one in mid..bright)
+        assertTrue(bright <= 1f)
+    }
+
+    @Test
+    fun graph3DCache_hitsAndEvictsBeyondMaxEntries() {
+        Graph3DEngine.clearCache()
+        assertEquals(0, Graph3DEngine.cacheSize())
+
+        val first = Graph3DEngine.sampleSurface("x+y", -1.0, 1.0, -1.0, 1.0, 6, "RAD")
+        val second = Graph3DEngine.sampleSurface("x+y", -1.0, 1.0, -1.0, 1.0, 6, "RAD")
+        assertNotNull(first)
+        assertSame(first, second)
+        assertEquals(1, Graph3DEngine.cacheSize())
+
+        for (i in 1..20) {
+            Graph3DEngine.sampleSurface("x+$i", -1.0, 1.0, -1.0, 1.0, 5, "RAD")
+        }
+        assertEquals(16, Graph3DEngine.cacheSize())
+        Graph3DEngine.clearCache()
+    }
+
+    @Test
+    fun appSecurityAndPerf_urlValidationCsvAndCooldown() {
+        assertTrue(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("https://k9rde.github.io/sum/version.json"))
+        assertTrue(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("https://api.github.com/repos/k9rde/sum/releases/latest"))
+        assertTrue(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("https://objects.githubusercontent.com/asset/sum.apk"))
+
+        assertFalse(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("http://k9rde.github.io/sum/sum.apk"))
+        assertFalse(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("https://evil.example.com/sum.apk"))
+        assertFalse(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("https://k9rde.github.io@evil.com/sum.apk"))
+        assertFalse(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl("javascript:alert(1)"))
+        assertFalse(com.example.util.AppSecurityAndPerf.isTrustedUpdateUrl(""))
+
+        val sanitized = com.example.util.AppSecurityAndPerf.sanitizeCsvCell("a\"b\r\nc\u0000d")
+        assertEquals("a\"\"b  cd", sanitized)
+
+        var fakeNow = 1000L
+        val cooldown = com.example.util.AppSecurityAndPerf.ActionCooldown(500L) { fakeNow }
+        assertTrue(cooldown.tryAcquire())
+        assertFalse(cooldown.tryAcquire())
+        assertEquals(500L, cooldown.remainingMs())
+        fakeNow = 1300L
+        assertFalse(cooldown.tryAcquire())
+        assertEquals(200L, cooldown.remainingMs())
+        fakeNow = 1500L
+        assertTrue(cooldown.tryAcquire())
+        assertEquals(500L, cooldown.remainingMs())
+        cooldown.reset()
+        assertEquals(0L, cooldown.remainingMs())
+    }
 }
+

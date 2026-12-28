@@ -2,8 +2,11 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.example.audio.KeySoundType
 import com.example.ui.theme.GlassThemePreset
+import com.example.util.AppSecurityAndPerf
+import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -13,7 +16,13 @@ import kotlinx.coroutines.flow.asStateFlow
 
 class CalculatorPreferences(context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("calculator_prefs", Context.MODE_PRIVATE)
-    private val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+    private val moshi: Moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+    private val historyAdapter: JsonAdapter<List<CalculationRecord>> = moshi.adapter(
+        Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
+    )
+    private val macrosAdapter: JsonAdapter<List<CustomMacro>> = moshi.adapter(
+        Types.newParameterizedType(List::class.java, CustomMacro::class.java)
+    )
 
     private val _glassOpacity = MutableStateFlow(prefs.getFloat("glass_opacity", 0.14f))
     val glassOpacity: StateFlow<Float> = _glassOpacity.asStateFlow()
@@ -54,6 +63,9 @@ class CalculatorPreferences(context: Context) {
 
     private val _highPrecisionDigits = MutableStateFlow(prefs.getInt("high_precision_digits", 50))
     val highPrecisionDigits: StateFlow<Int> = _highPrecisionDigits.asStateFlow()
+
+    private val _onboardingCompleted = MutableStateFlow(prefs.getBoolean("onboarding_completed", false))
+    val onboardingCompleted: StateFlow<Boolean> = _onboardingCompleted.asStateFlow()
 
     private val _customMacros = MutableStateFlow(loadMacros())
     val customMacros: StateFlow<List<CustomMacro>> = _customMacros.asStateFlow()
@@ -108,6 +120,11 @@ class CalculatorPreferences(context: Context) {
     fun setAutoUpdateCheck(enabled: Boolean) {
         prefs.edit().putBoolean("auto_update_check", enabled).apply()
         _autoUpdateCheck.value = enabled
+    }
+
+    fun setOnboardingCompleted(completed: Boolean) {
+        prefs.edit().putBoolean("onboarding_completed", completed).apply()
+        _onboardingCompleted.value = completed
     }
 
     fun setThemePreset(preset: GlassThemePreset) {
@@ -171,7 +188,12 @@ class CalculatorPreferences(context: Context) {
     }
 
     fun importHistory(content: String): Int {
+        if (content.length > AppSecurityAndPerf.MAX_IMPORT_PAYLOAD_CHARS) {
+            Log.w(TAG, "Rejected oversized history import (${content.length} chars)")
+            return 0
+        }
         val trimmed = content.trim()
+        if (trimmed.isEmpty()) return 0
         if (trimmed.startsWith("[")) {
             return importJson(trimmed)
         }
@@ -180,15 +202,19 @@ class CalculatorPreferences(context: Context) {
 
     private fun importJson(json: String): Int {
         return try {
-            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
-            val adapter = moshi.adapter<List<CalculationRecord>>(type)
-            val imported = adapter.fromJson(json) ?: return 0
+            val imported = (historyAdapter.fromJson(json) ?: return 0)
+                .take(AppSecurityAndPerf.MAX_IMPORT_RECORDS)
             val seenIds = _history.value.mapTo(mutableSetOf()) { it.id }
             val normalized = imported.map { rec ->
                 val uniqueId = if (rec.id.isBlank() || !seenIds.add(rec.id)) {
                     java.util.UUID.randomUUID().toString().also { seenIds.add(it) }
                 } else rec.id
-                rec.copy(id = uniqueId)
+                rec.copy(
+                    id = uniqueId,
+                    expression = rec.expression.take(500),
+                    result = rec.result.take(500),
+                    mode = rec.mode.take(64)
+                )
             }
             val merged = (normalized + _history.value)
                 .distinctBy { "${it.expression}|${it.result}|${it.timestamp}" }
@@ -196,7 +222,8 @@ class CalculatorPreferences(context: Context) {
                 .take(150)
             saveHistory(merged)
             normalized.size
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "JSON history import failed", e)
             0
         }
     }
@@ -206,9 +233,10 @@ class CalculatorPreferences(context: Context) {
             val lines = csv.lines().filter { it.isNotBlank() }
             if (lines.isEmpty()) return 0
             val startIdx = if (lines.first().startsWith("ID,", ignoreCase = true)) 1 else 0
+            val endIdx = minOf(lines.size, startIdx + AppSecurityAndPerf.MAX_IMPORT_RECORDS)
             val seenIds = _history.value.mapTo(mutableSetOf()) { it.id }
             val imported = mutableListOf<CalculationRecord>()
-            for (i in startIdx until lines.size) {
+            for (i in startIdx until endIdx) {
                 val cols = parseCsvLine(lines[i])
                 if (cols.size >= 4) {
                     val rawId = cols[0].trim()
@@ -218,9 +246,9 @@ class CalculatorPreferences(context: Context) {
                     imported.add(
                         CalculationRecord(
                             id = uniqueId,
-                            expression = cols[1],
-                            result = cols[2],
-                            mode = cols[3],
+                            expression = cols[1].take(500),
+                            result = cols[2].take(500),
+                            mode = cols[3].take(64),
                             timestamp = cols.getOrNull(4)?.toLongOrNull() ?: System.currentTimeMillis()
                         )
                     )
@@ -233,7 +261,8 @@ class CalculatorPreferences(context: Context) {
                 .take(150)
             saveHistory(merged)
             imported.size
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "CSV history import failed", e)
             0
         }
     }
@@ -266,10 +295,9 @@ class CalculatorPreferences(context: Context) {
 
     fun exportHistoryJson(): String {
         return try {
-            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
-            val adapter = moshi.adapter<List<CalculationRecord>>(type)
-            adapter.toJson(_history.value)
-        } catch (_: Exception) {
+            historyAdapter.toJson(_history.value)
+        } catch (e: Exception) {
+            Log.w(TAG, "JSON history export failed", e)
             "[]"
         }
     }
@@ -277,7 +305,11 @@ class CalculatorPreferences(context: Context) {
     fun exportHistoryCsv(): String {
         val sb = StringBuilder("ID,Expression,Result,Mode,Timestamp\n")
         for (item in _history.value) {
-            sb.append("\"${item.id.replace("\"", "\"\"")}\",\"${item.expression.replace("\"", "\"\"")}\",\"${item.result.replace("\"", "\"\"")}\",\"${item.mode.replace("\"", "\"\"")}\",${item.timestamp}\n")
+            sb.append('"').append(AppSecurityAndPerf.sanitizeCsvCell(item.id)).append("\",")
+            sb.append('"').append(AppSecurityAndPerf.sanitizeCsvCell(item.expression)).append("\",")
+            sb.append('"').append(AppSecurityAndPerf.sanitizeCsvCell(item.result)).append("\",")
+            sb.append('"').append(AppSecurityAndPerf.sanitizeCsvCell(item.mode)).append("\",")
+            sb.append(item.timestamp).append('\n')
         }
         return sb.toString()
     }
@@ -285,10 +317,9 @@ class CalculatorPreferences(context: Context) {
     private fun loadHistory(): List<CalculationRecord> {
         val json = prefs.getString("history_json", null) ?: return emptyList()
         return try {
-            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
-            val adapter = moshi.adapter<List<CalculationRecord>>(type)
-            (adapter.fromJson(json) ?: emptyList()).distinctBy { it.id }
-        } catch (_: Exception) {
+            (historyAdapter.fromJson(json) ?: emptyList()).distinctBy { it.id }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load saved history", e)
             emptyList()
         }
     }
@@ -296,11 +327,10 @@ class CalculatorPreferences(context: Context) {
     private fun saveHistory(list: List<CalculationRecord>) {
         try {
             val uniqueList = list.distinctBy { it.id }
-            val type = Types.newParameterizedType(List::class.java, CalculationRecord::class.java)
-            val adapter = moshi.adapter<List<CalculationRecord>>(type)
-            prefs.edit().putString("history_json", adapter.toJson(uniqueList)).apply()
+            prefs.edit().putString("history_json", historyAdapter.toJson(uniqueList)).apply()
             _history.value = uniqueList
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist history", e)
         }
     }
 
@@ -313,21 +343,23 @@ class CalculatorPreferences(context: Context) {
     private fun loadMacros(): List<CustomMacro> {
         val json = prefs.getString("custom_macros_json", null) ?: return defaultMacros()
         return try {
-            val type = Types.newParameterizedType(List::class.java, CustomMacro::class.java)
-            val adapter = moshi.adapter<List<CustomMacro>>(type)
-            adapter.fromJson(json) ?: defaultMacros()
-        } catch (_: Exception) {
+            macrosAdapter.fromJson(json) ?: defaultMacros()
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load custom macros", e)
             defaultMacros()
         }
     }
 
     private fun saveMacros(list: List<CustomMacro>) {
         try {
-            val type = Types.newParameterizedType(List::class.java, CustomMacro::class.java)
-            val adapter = moshi.adapter<List<CustomMacro>>(type)
-            prefs.edit().putString("custom_macros_json", adapter.toJson(list)).apply()
+            prefs.edit().putString("custom_macros_json", macrosAdapter.toJson(list)).apply()
             _customMacros.value = list
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist custom macros", e)
         }
+    }
+
+    companion object {
+        private const val TAG = "CalculatorPreferences"
     }
 }

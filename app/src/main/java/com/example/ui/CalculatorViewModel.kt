@@ -18,6 +18,7 @@ import com.example.export.PdfReportRequest
 import com.example.math.HighPrecisionEngine
 import com.example.math.ScientificMathEngine
 import com.example.ui.theme.GlassThemePreset
+import com.example.util.AppSecurityAndPerf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -64,8 +65,35 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     val themePreset: StateFlow<GlassThemePreset> = prefs.themePreset
     val highPrecisionEnabled: StateFlow<Boolean> = prefs.highPrecisionEnabled
     val highPrecisionDigits: StateFlow<Int> = prefs.highPrecisionDigits
+    val onboardingCompleted: StateFlow<Boolean> = prefs.onboardingCompleted
     val customMacros: StateFlow<List<CustomMacro>> = prefs.customMacros
     val history: StateFlow<List<CalculationRecord>> = prefs.history
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    private val _showOnboardingPreview = MutableStateFlow(false)
+    val showOnboardingPreview: StateFlow<Boolean> = _showOnboardingPreview.asStateFlow()
+
+    private val pdfCooldown = AppSecurityAndPerf.ActionCooldown(1_500L)
+    private val ocrCooldown = AppSecurityAndPerf.ActionCooldown(1_200L)
+
+    fun showToast(message: String) {
+        if (message.isNotBlank()) _toastMessage.value = message
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun completeOnboarding() {
+        prefs.setOnboardingCompleted(true)
+        _showOnboardingPreview.value = false
+    }
+
+    fun openOnboardingGuide() {
+        _showOnboardingPreview.value = true
+    }
 
     private val _currentTab = MutableStateFlow("calculator")
     val currentTab: StateFlow<String> = _currentTab.asStateFlow()
@@ -129,6 +157,10 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun generatePdfReport(request: PdfReportRequest) {
+        if (!pdfCooldown.tryAcquire()) {
+            showToast("جاري تجهيز التقرير، انتظر لحظة...")
+            return
+        }
         viewModelScope.launch {
             _pdfExportState.value = PdfExportUiState.Generating
             try {
@@ -136,13 +168,14 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
                 val report = PdfReportGenerator.generate(ctx, request)
                 val pages = PdfReportGenerator.renderPreviewBitmaps(report.file)
                 _pdfExportState.value = PdfExportUiState.Ready(report, pages)
+                showToast("تم إنشاء تقرير PDF بنجاح (${report.pageCount} صفحة)")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CalculatorViewModel", "PDF generation failed", e)
-                _pdfExportState.value = PdfExportUiState.Error(
-                    e.localizedMessage ?: "تعذر إنشاء ملف PDF"
-                )
+                val msg = e.localizedMessage ?: "تعذر إنشاء ملف PDF"
+                _pdfExportState.value = PdfExportUiState.Error(msg)
+                showToast("تعذر إنشاء ملف PDF")
             }
         }
     }
@@ -154,6 +187,10 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun solveMathFromPhoto(bitmap: Bitmap) {
+        if (!ocrCooldown.tryAcquire()) {
+            showToast("جاري قراءة الصورة الحالية...")
+            return
+        }
         viewModelScope.launch {
             _photoMathState.value = PhotoMathUiState.Loading
             try {
@@ -164,13 +201,14 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 _photoMathState.value = PhotoMathUiState.Success(solution)
                 prefs.addRecord(solution.expression, solution.finalAnswer, "مسح بالصور")
+                showToast("تم حل المعادلة وحفظها في السجل")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CalculatorViewModel", "Local photo OCR math failed", e)
-                _photoMathState.value = PhotoMathUiState.Error(
-                    e.localizedMessage ?: "تعذر قراءة المعادلة من الصورة. جرّب صورة أوضح أو اكتبها يدوياً."
-                )
+                val msg = e.localizedMessage ?: "تعذر قراءة المعادلة من الصورة. جرّب صورة أوضح أو اكتبها يدوياً."
+                _photoMathState.value = PhotoMathUiState.Error(msg)
+                showToast("تعذر قراءة المعادلة من الصورة")
             }
         }
     }
@@ -319,6 +357,7 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         _lastAns.value = valToStore
         _result.value = "$varName → ${ScientificMathEngine.formatResult(valToStore, decimalPlaces.value)}"
         _isStoreMode.value = false
+        showToast("تم حفظ القيمة في المتغير $varName")
     }
 
     fun memoryAdd(subtract: Boolean = false) {
@@ -493,10 +532,22 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         prefs.setHighPrecisionDigits(digits)
         updateLivePreview(_expression.value)
     }
-    fun addMacro(label: String, expression: String) = prefs.addMacro(label, expression)
-    fun deleteMacro(id: String) = prefs.deleteMacro(id)
-    fun deleteRecord(id: String) = prefs.deleteRecord(id)
-    fun clearHistory() = prefs.clearHistory()
+    fun addMacro(label: String, expression: String) {
+        prefs.addMacro(label, expression)
+        showToast("تمت إضافة الاختصار «${label.trim()}»")
+    }
+    fun deleteMacro(id: String) {
+        prefs.deleteMacro(id)
+        showToast("تم حذف الاختصار")
+    }
+    fun deleteRecord(id: String) {
+        prefs.deleteRecord(id)
+        showToast("تم حذف العملية من السجل")
+    }
+    fun clearHistory() {
+        prefs.clearHistory()
+        showToast("تم مسح السجل بالكامل")
+    }
     fun exportJson(): String = prefs.exportHistoryJson()
     fun exportCsv(): String = prefs.exportHistoryCsv()
     fun importHistory(content: String): Int = prefs.importHistory(content)
@@ -509,5 +560,6 @@ class CalculatorViewModel(application: Application) : AndroidViewModel(applicati
         _calcMode.value = CalcMode.STANDARD
         _variables.value = mapOf("A" to 0.0, "B" to 0.0, "C" to 0.0, "D" to 0.0, "E" to 0.0, "F" to 0.0, "X" to 0.0, "Y" to 0.0)
         clear()
+        showToast("تمت إعادة ضبط البيانات والإعدادات")
     }
 }

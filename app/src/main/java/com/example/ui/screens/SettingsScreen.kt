@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -92,6 +96,7 @@ fun SettingsScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var newMacroLabel by remember { mutableStateOf("") }
     var newMacroExpr by remember { mutableStateOf("") }
+    var macroError by remember { mutableStateOf<String?>(null) }
 
     if (showUpdateModal) {
         UpdateModal(onDismiss = { showUpdateModal = false })
@@ -124,47 +129,51 @@ fun SettingsScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .imePadding()
-            .padding(horizontal = 16.dp)
-            .padding(top = 10.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // Header with crisp high-contrast circular back button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp)
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(palette.keyBg)
-                    .border(1.5.dp, palette.primaryAccent, CircleShape)
-                    .clickable { viewModel.selectTab("calculator") }
-                    .testTag("settings_back_button"),
-                contentAlignment = Alignment.Center
+            // Header with crisp high-contrast circular back button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "العودة للحاسبة",
-                    tint = Color.White,
-                    modifier = Modifier.size(25.dp)
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(palette.keyBg)
+                        .border(1.5.dp, palette.primaryAccent, CircleShape)
+                        .clickable { viewModel.selectTab("calculator") }
+                        .testTag("settings_back_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "العودة للحاسبة",
+                        tint = Color.White,
+                        modifier = Modifier.size(25.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Text(
+                    text = "الإعدادات",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Text(
-                text = "الإعدادات",
-                color = TextPrimary,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
 
         // Clean History Card Only
         GlassCard(
@@ -518,20 +527,58 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(8.dp))
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassInputField(newMacroLabel, { newMacroLabel = it }, "الاسم (مثل Area)", Modifier.weight(0.9f))
-                    GlassInputField(newMacroExpr, { newMacroExpr = it }, "الدالة (مثل π×()^2)", Modifier.weight(1.3f))
+                    GlassInputField(
+                        newMacroLabel,
+                        {
+                            newMacroLabel = it.take(24)
+                            macroError = null
+                        },
+                        "الاسم (مثل Area)",
+                        Modifier.weight(0.9f)
+                    )
+                    GlassInputField(
+                        newMacroExpr,
+                        {
+                            newMacroExpr = it.take(120)
+                            macroError = null
+                        },
+                        "الدالة (مثل π×()^2)",
+                        Modifier.weight(1.3f)
+                    )
                 }
+            }
+            macroError?.let { err ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = err,
+                    color = KeyDangerText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
             Spacer(modifier = Modifier.height(8.dp))
             GlowingGradientButton(
                 text = "إضافة اختصار",
                 icon = Icons.Filled.Add,
-                enabled = newMacroLabel.isNotBlank() && newMacroExpr.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
-                    viewModel.addMacro(newMacroLabel, newMacroExpr)
-                    newMacroLabel = ""
-                    newMacroExpr = ""
+                    val trimmedLabel = newMacroLabel.trim()
+                    val trimmedExpr = newMacroExpr.trim()
+                    val isDuplicate = customMacros.any { it.label.equals(trimmedLabel, ignoreCase = true) }
+                    when {
+                        trimmedLabel.isEmpty() || trimmedExpr.isEmpty() -> {
+                            macroError = "أدخل اسم الاختصار والصيغة الرياضية قبل الإضافة"
+                        }
+                        isDuplicate -> {
+                            macroError = "يوجد اختصار بنفس الاسم مسبقاً"
+                        }
+                        else -> {
+                            macroError = null
+                            viewModel.addMacro(trimmedLabel, trimmedExpr)
+                            newMacroLabel = ""
+                            newMacroExpr = ""
+                        }
+                    }
                 }
             )
         }
@@ -596,6 +643,29 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .testTag("check_updates_button")
             )
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = { viewModel.openOnboardingGuide() },
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, palette.secondaryAccent.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("open_onboarding_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = palette.secondaryAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "عرض الدليل السريع للتطبيق",
+                    color = palette.secondaryAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         // Key Click Sounds Card (8 Famous & Most-Requested Sounds incl. iPhone Tock)
@@ -607,7 +677,7 @@ fun SettingsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                     GlowingIconCircle(
-                        icon = Icons.Filled.VolumeUp,
+                        icon = Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = "أصوات النقر",
                         color = palette.secondaryAccent
                     )
@@ -882,7 +952,7 @@ fun SettingsScreen(
                         .heightIn(min = 44.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                         contentDescription = null,
                         tint = palette.secondaryAccent,
                         modifier = Modifier.size(18.dp)
@@ -921,5 +991,6 @@ fun SettingsScreen(
 
         // Developer Contact Card at the VERY BOTTOM of Settings
         DeveloperContactCard(glassOpacity = glassOpacity)
+        }
     }
 }

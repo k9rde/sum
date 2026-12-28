@@ -10,7 +10,69 @@ data class SurfaceGrid(
     val zMax: Double
 )
 
+data class Quaternion(val w: Float, val x: Float, val y: Float, val z: Float) {
+    fun normalized(): Quaternion {
+        val len = sqrt(w * w + x * x + y * y + z * z)
+        return if (len > 1e-6f) Quaternion(w / len, x / len, y / len, z / len) else IDENTITY
+    }
+
+    operator fun times(o: Quaternion): Quaternion = Quaternion(
+        w * o.w - x * o.x - y * o.y - z * o.z,
+        w * o.x + x * o.w + y * o.z - z * o.y,
+        w * o.y - x * o.z + y * o.w + z * o.x,
+        w * o.z + x * o.y - y * o.x + z * o.w
+    )
+
+    fun rotate(vx: Float, vy: Float, vz: Float): Triple<Float, Float, Float> {
+        val tx = 2f * (y * vz - z * vy)
+        val ty = 2f * (z * vx - x * vz)
+        val tz = 2f * (x * vy - y * vx)
+        return Triple(
+            vx + w * tx + (y * tz - z * ty),
+            vy + w * ty + (z * tx - x * tz),
+            vz + w * tz + (x * ty - y * tx)
+        )
+    }
+
+    companion object {
+        val IDENTITY = Quaternion(1f, 0f, 0f, 0f)
+
+        fun fromAxisAngle(ax: Float, ay: Float, az: Float, angleRad: Float): Quaternion {
+            val len = sqrt(ax * ax + ay * ay + az * az)
+            if (len < 1e-6f) return IDENTITY
+            val half = angleRad * 0.5f
+            val s = sin(half) / len
+            return Quaternion(cos(half), ax * s, ay * s, az * s).normalized()
+        }
+    }
+}
+
+/** ACES filmic tone mapping (Narkowicz 2015 fit) keeping bright specular highlights natural on dark canvases. */
+fun acesToneMapChannel(x: Float): Float {
+    val v = x.coerceAtLeast(0f)
+    val a = 2.51f
+    val b = 0.03f
+    val c = 2.43f
+    val d = 0.59f
+    val e = 0.14f
+    return ((v * (a * v + b)) / (v * (c * v + d) + e)).coerceIn(0f, 1f)
+}
+
 object Graph3DEngine {
+    private const val MAX_CACHE_ENTRIES = 16
+    private val cacheLock = Any()
+    private val gridCache = object : LinkedHashMap<String, SurfaceGrid>(MAX_CACHE_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SurfaceGrid>?): Boolean {
+            return size > MAX_CACHE_ENTRIES
+        }
+    }
+
+    fun clearCache() {
+        synchronized(cacheLock) { gridCache.clear() }
+    }
+
+    fun cacheSize(): Int = synchronized(cacheLock) { gridCache.size }
+
     fun sampleSurface(
         expr: String,
         xMin: Double = -4.0,
@@ -21,6 +83,11 @@ object Graph3DEngine {
         angleUnit: String = "RAD"
     ): SurfaceGrid? {
         if (expr.isBlank() || gridN < 4 || xMax <= xMin || yMax <= yMin) return null
+        val key = "${expr.trim()}|$xMin|$xMax|$yMin|$yMax|$gridN|$angleUnit"
+        synchronized(cacheLock) {
+            gridCache[key]?.let { return it }
+        }
+
         val zGrid = Array(gridN) { DoubleArray(gridN) }
         var minZ = Double.POSITIVE_INFINITY
         var maxZ = Double.NEGATIVE_INFINITY
@@ -51,7 +118,11 @@ object Graph3DEngine {
             minZ -= 1.0
             maxZ += 1.0
         }
-        return SurfaceGrid(gridN, gridN, zGrid, minZ, maxZ)
+        val result = SurfaceGrid(gridN, gridN, zGrid, minZ, maxZ)
+        synchronized(cacheLock) {
+            gridCache[key] = result
+        }
+        return result
     }
 }
 

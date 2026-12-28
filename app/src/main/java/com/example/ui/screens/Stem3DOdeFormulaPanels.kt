@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
@@ -35,9 +37,25 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.GlowingGradientButton
 import com.example.ui.components.LiquidGlassSlider
 import com.example.ui.theme.*
-import kotlin.math.cos
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
+import kotlin.math.sqrt
+
+private data class QuadFace(
+    val p0: Offset,
+    val p1: Offset,
+    val p2: Offset,
+    val p3: Offset,
+    val depth: Float,
+    val color: Color,
+    val edgeColor: Color
+)
 
 @Composable
 fun Graph3DPanel(
@@ -48,26 +66,73 @@ fun Graph3DPanel(
     val palette = LocalGlassPalette.current
     var expr by remember { mutableStateOf("sin(x)*cos(y)") }
     var rangeVal by remember { mutableFloatStateOf(4f) }
-    var yaw by remember { mutableFloatStateOf(0.65f) }
-    var pitch by remember { mutableFloatStateOf(0.55f) }
     var zoom by remember { mutableFloatStateOf(1.0f) }
+    var shadedMode by remember { mutableStateOf(true) }
+    var isInteracting by remember { mutableStateOf(false) }
 
-    val grid = remember(expr, rangeVal, angleUnit) {
-        Graph3DEngine.sampleSurface(
-            expr = expr,
-            xMin = -rangeVal.toDouble(),
-            xMax = rangeVal.toDouble(),
-            yMin = -rangeVal.toDouble(),
-            yMax = rangeVal.toDouble(),
-            gridN = 18,
-            angleUnit = if (angleUnit == "GRAD") "GRAD" else "RAD"
-        )
+    val defaultOrientation = remember {
+        (Quaternion.fromAxisAngle(1f, 0f, 0f, -1.0f) * Quaternion.fromAxisAngle(0f, 0f, 1f, 0.65f)).normalized()
+    }
+    var orientation by remember { mutableStateOf(defaultOrientation) }
+
+    // Adaptive LOD: lower density while actively dragging/zooming for locked 120Hz mobile smoothness
+    val lodGridN = if (isInteracting) 14 else 20
+
+    // Debounced background sampling with LRU cache lookup
+    val grid by produceState<SurfaceGrid?>(
+        initialValue = null,
+        key1 = expr,
+        key2 = rangeVal,
+        key3 = "$angleUnit|$lodGridN"
+    ) {
+        if (!isInteracting) delay(160L)
+        value = withContext(Dispatchers.Default) {
+            Graph3DEngine.sampleSurface(
+                expr = expr,
+                xMin = -rangeVal.toDouble(),
+                xMax = rangeVal.toDouble(),
+                yMin = -rangeVal.toDouble(),
+                yMax = rangeVal.toDouble(),
+                gridN = lodGridN,
+                angleUnit = if (angleUnit == "GRAD") "GRAD" else "RAD"
+            )
+        }
     }
 
     GlassCard(modifier = Modifier.fillMaxWidth(), opacity = glassOpacity) {
-        Text("الراسم الثلاثي الأبعاد z = f(x, y)", color = palette.primaryAccent, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text("اسحب الشاشة لتدوير السطح 360° بمعدل 120Hz", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "الراسم الثلاثي الأبعاد z = f(x, y)",
+                    color = palette.primaryAccent,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "تدوير Quaternion 360° • إضاءة ACES • LOD تلقائي",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            IconButton(
+                onClick = {
+                    orientation = defaultOrientation
+                    zoom = 1.0f
+                },
+                modifier = Modifier.semantics { contentDescription = "إعادة ضبط زاوية العرض 3D" }
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "إعادة ضبط المنظور",
+                    tint = palette.primaryAccent
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier
@@ -75,6 +140,39 @@ fun Graph3DPanel(
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (shadedMode) palette.primaryAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, if (shadedMode) palette.primaryAccent else Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable { shadedMode = true }
+            ) {
+                Text(
+                    "مضاء PBR",
+                    color = if (shadedMode) palette.primaryAccent else TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (!shadedMode) palette.secondaryAccent.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, if (!shadedMode) palette.secondaryAccent else Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable { shadedMode = false }
+            ) {
+                Text(
+                    "شبكة 3D",
+                    color = if (!shadedMode) palette.secondaryAccent else TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
             listOf(
                 "sin(x)*cos(y)",
                 "sin(sqrt(x^2+y^2))",
@@ -82,18 +180,27 @@ fun Graph3DPanel(
                 "cos(x)+sin(y)",
                 "exp(-(x^2+y^2)/4)*2"
             ).forEach { p ->
+                val sel = expr == p
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.06f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                    modifier = Modifier.clickable { expr = p }
+                    color = if (sel) palette.secondaryAccent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, if (sel) palette.secondaryAccent.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clickable { expr = p }
                 ) {
-                    Text(p, color = KeyTealText, fontFamily = MonoFontFamily, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                    Text(
+                        p,
+                        color = KeyTealText,
+                        fontFamily = MonoFontFamily,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             GlassInputField(expr, { expr = it }, "z = f(x, y)", Modifier.fillMaxWidth())
         }
@@ -102,71 +209,212 @@ fun Graph3DPanel(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(265.dp)
+                .height(270.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .background(palette.canvasStart.copy(alpha = 0.85f))
+                .background(palette.canvasStart.copy(alpha = 0.90f))
                 .border(1.dp, palette.primaryAccent.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
+                    detectDragGestures(
+                        onDragStart = { isInteracting = true },
+                        onDragEnd = { isInteracting = false },
+                        onDragCancel = { isInteracting = false }
+                    ) { change, dragAmount ->
                         change.consume()
-                        yaw += dragAmount.x * 0.008f
-                        pitch = (pitch + dragAmount.y * 0.008f).coerceIn(-1.4f, 1.4f)
+                        val rotY = Quaternion.fromAxisAngle(0f, 1f, 0f, dragAmount.x * 0.0085f)
+                        val rotX = Quaternion.fromAxisAngle(1f, 0f, 0f, -dragAmount.y * 0.0085f)
+                        orientation = (rotX * rotY * orientation).normalized()
                     }
                 }
         ) {
-            if (grid == null) {
-                Text("تعذر تقييم الدالة 3D", color = KeyDangerText, modifier = Modifier.align(Alignment.Center))
+            val activeGrid = grid
+            if (activeGrid == null) {
+                if (expr.isBlank()) {
+                    Text("أدخل دالة z = f(x, y) للرسم", color = TextSecondary, modifier = Modifier.align(Alignment.Center))
+                } else {
+                    Text("تعذر تقييم الدالة 3D", color = KeyDangerText, modifier = Modifier.align(Alignment.Center))
+                }
             } else {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width * 0.5f
-                    val cy = size.height * 0.54f
-                    val scale = (minOf(size.width, size.height) * 0.36f) * zoom
+                    val w = size.width
+                    val h = size.height
+                    val cx = w * 0.5f
+                    val cy = h * 0.52f
+                    val scale = (minOf(w, h) * 0.36f) * zoom
+                    val rows = activeGrid.rows
+                    val cols = activeGrid.cols
+                    val zSpan = (activeGrid.zMax - activeGrid.zMin).coerceAtLeast(1e-6)
 
-                    val cosY = cos(yaw); val sinY = sin(yaw)
-                    val cosP = cos(pitch); val sinP = sin(pitch)
+                    // Pre-allocate rotated/projected vertices for zero per-quad trig
+                    val rotX = Array(rows) { FloatArray(cols) }
+                    val rotY = Array(rows) { FloatArray(cols) }
+                    val rotZ = Array(rows) { FloatArray(cols) }
+                    val proj = Array(rows) { Array(cols) { Offset.Zero } }
+                    val normZ = Array(rows) { FloatArray(cols) }
 
-                    val zSpan = (grid.zMax - grid.zMin).coerceAtLeast(1e-6)
-                    val proj = Array(grid.rows) { Array(grid.cols) { Offset.Zero } }
-                    val normZ = Array(grid.rows) { FloatArray(grid.cols) }
+                    val cameraDist = 4.2f
+                    for (i in 0 until rows) {
+                        val nx = (i.toFloat() / (rows - 1)) * 2f - 1f
+                        for (j in 0 until cols) {
+                            val ny = (j.toFloat() / (cols - 1)) * 2f - 1f
+                            val zRaw = activeGrid.zValues[i][j]
+                            val nzNorm = ((zRaw - activeGrid.zMin) / zSpan).toFloat().coerceIn(0f, 1f)
+                            val nz = nzNorm * 1.15f - 0.575f
 
-                    for (i in 0 until grid.rows) {
-                        val nx = (i.toFloat() / (grid.rows - 1)) * 2f - 1f
-                        for (j in 0 until grid.cols) {
-                            val ny = (j.toFloat() / (grid.cols - 1)) * 2f - 1f
-                            val zRaw = grid.zValues[i][j]
-                            val nzNorm = ((zRaw - grid.zMin) / zSpan).toFloat().coerceIn(0f, 1f)
-                            val nz = nzNorm * 1.1f - 0.55f
-
-                            // Rotate around Y/Z then X
-                            val rx = nx * cosY - ny * sinY
-                            val ry = nx * sinY + ny * cosY
-                            val rz = nz
-
-                            val sx = rx
-                            val sy = ry * sinP - rz * cosP
-                            proj[i][j] = Offset(cx + sx * scale, cy + sy * scale)
+                            val (rx, ry, rz) = orientation.rotate(nx, ny, nz)
+                            rotX[i][j] = rx
+                            rotY[i][j] = ry
+                            rotZ[i][j] = rz
                             normZ[i][j] = nzNorm
+
+                            // Mild perspective projection for crisp depth cues
+                            val persp = cameraDist / (cameraDist - rz * 0.85f).coerceAtLeast(1.2f)
+                            proj[i][j] = Offset(cx + rx * scale * persp, cy - ry * scale * persp)
                         }
                     }
 
-                    val lowColor = Color(0xFF0EA5E9)
+                    val lowColor = Color(0xFF0284C7)
                     val midColor = palette.secondaryAccent
                     val highColor = Color(0xFFFBBF24)
+                    val cullMargin = 24f
 
-                    for (i in 0 until grid.rows) {
-                        for (j in 0 until grid.cols) {
-                            val h = normZ[i][j]
-                            val c = if (h < 0.5f) lerp(lowColor, midColor, h * 2f) else lerp(midColor, highColor, (h - 0.5f) * 2f)
-                            val p = proj[i][j]
-                            if (i + 1 < grid.rows) {
-                                drawLine(c.copy(alpha = 0.85f), p, proj[i + 1][j], strokeWidth = 2.2f, cap = StrokeCap.Round)
+                    if (!shadedMode) {
+                        for (i in 0 until rows) {
+                            for (j in 0 until cols) {
+                                val hn = normZ[i][j]
+                                val baseC = if (hn < 0.5f) lerp(lowColor, midColor, hn * 2f)
+                                else lerp(midColor, highColor, (hn - 0.5f) * 2f)
+                                val p = proj[i][j]
+                                if (i + 1 < rows) {
+                                    val p2 = proj[i + 1][j]
+                                    // Frustum cull segment
+                                    val inX = max(p.x, p2.x) >= -cullMargin && min(p.x, p2.x) <= w + cullMargin
+                                    val inY = max(p.y, p2.y) >= -cullMargin && min(p.y, p2.y) <= h + cullMargin
+                                    if (inX && inY) {
+                                        drawLine(baseC.copy(alpha = 0.88f), p, p2, strokeWidth = 2.1f, cap = StrokeCap.Round)
+                                    }
+                                }
+                                if (j + 1 < cols) {
+                                    val p2 = proj[i][j + 1]
+                                    val inX = max(p.x, p2.x) >= -cullMargin && min(p.x, p2.x) <= w + cullMargin
+                                    val inY = max(p.y, p2.y) >= -cullMargin && min(p.y, p2.y) <= h + cullMargin
+                                    if (inX && inY) {
+                                        drawLine(baseC.copy(alpha = 0.88f), p, p2, strokeWidth = 2.1f, cap = StrokeCap.Round)
+                                    }
+                                }
                             }
-                            if (j + 1 < grid.cols) {
-                                drawLine(c.copy(alpha = 0.85f), p, proj[i][j + 1], strokeWidth = 2.2f, cap = StrokeCap.Round)
+                        }
+                    } else {
+                        // Light direction & half-vector for PBR-inspired Blinn-Phong + AO + Emission + ACES
+                        val lx = -0.45f; val ly = 0.62f; val lz = 0.64f
+                        val hx = -0.25f; val hy = 0.34f; val hz = 0.90f
+                        val faces = ArrayList<QuadFace>((rows - 1) * (cols - 1))
+
+                        for (i in 0 until rows - 1) {
+                            for (j in 0 until cols - 1) {
+                                val p0 = proj[i][j]
+                                val p1 = proj[i + 1][j]
+                                val p2 = proj[i + 1][j + 1]
+                                val p3 = proj[i][j + 1]
+
+                                // Frustum Culling: skip quads completely outside viewport bounds
+                                val minPx = min(min(p0.x, p1.x), min(p2.x, p3.x))
+                                val maxPx = max(max(p0.x, p1.x), max(p2.x, p3.x))
+                                val minPy = min(min(p0.y, p1.y), min(p2.y, p3.y))
+                                val maxPy = max(max(p0.y, p1.y), max(p2.y, p3.y))
+                                if (maxPx < -cullMargin || minPx > w + cullMargin || maxPy < -cullMargin || minPy > h + cullMargin) {
+                                    continue
+                                }
+
+                                // Compute surface normal from cross product of quad diagonals
+                                val ux = rotX[i + 1][j + 1] - rotX[i][j]
+                                val uy = rotY[i + 1][j + 1] - rotY[i][j]
+                                val uz = rotZ[i + 1][j + 1] - rotZ[i][j]
+                                val vx = rotX[i][j + 1] - rotX[i + 1][j]
+                                val vy = rotY[i][j + 1] - rotY[i + 1][j]
+                                val vz = rotZ[i][j + 1] - rotZ[i + 1][j]
+
+                                var nx = uy * vz - uz * vy
+                                var ny = uz * vx - ux * vz
+                                var nz = ux * vy - uy * vx
+                                val nLen = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
+                                nx /= nLen; ny /= nLen; nz /= nLen
+                                // Two-sided normal so undersides remain lit cleanly
+                                if (nz < 0f) { nx = -nx; ny = -ny; nz = -nz }
+
+                                val avgH = (normZ[i][j] + normZ[i + 1][j] + normZ[i + 1][j + 1] + normZ[i][j + 1]) * 0.25f
+                                val baseC = if (avgH < 0.5f) lerp(lowColor, midColor, avgH * 2f)
+                                else lerp(midColor, highColor, (avgH - 0.5f) * 2f)
+
+                                // Diffuse + Blinn-Phong metallic/gloss specular
+                                val ndotl = (nx * lx + ny * ly + nz * lz).coerceAtLeast(0f)
+                                val ndoth = (nx * hx + ny * hy + nz * hz).coerceAtLeast(0f)
+                                val specular = ndoth.pow(18f) * 0.52f
+
+                                // Height & slope-based crevice Ambient Occlusion
+                                val ao = (0.45f + 0.42f * avgH + 0.13f * abs(nz)).coerceIn(0.38f, 1.0f)
+
+                                // Subtle emissive glow on upper surface peaks
+                                val emission = ((avgH - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.34f
+
+                                val lightMix = (0.28f + 0.92f * ndotl) * ao + emission
+                                val rLin = baseC.red * lightMix + specular
+                                val gLin = baseC.green * lightMix + specular
+                                val bLin = baseC.blue * lightMix + specular
+
+                                val finalColor = Color(
+                                    red = acesToneMapChannel(rLin),
+                                    green = acesToneMapChannel(gLin),
+                                    blue = acesToneMapChannel(bLin),
+                                    alpha = 0.94f
+                                )
+                                val avgDepth = (rotZ[i][j] + rotZ[i + 1][j] + rotZ[i + 1][j + 1] + rotZ[i][j + 1]) * 0.25f
+                                faces.add(
+                                    QuadFace(
+                                        p0 = p0,
+                                        p1 = p1,
+                                        p2 = p2,
+                                        p3 = p3,
+                                        depth = avgDepth,
+                                        color = finalColor,
+                                        edgeColor = Color.White.copy(alpha = 0.10f)
+                                    )
+                                )
                             }
+                        }
+
+                        // Painter's depth sort (back-to-front)
+                        faces.sortBy { it.depth }
+                        val quadPath = Path()
+                        for (face in faces) {
+                            quadPath.reset()
+                            quadPath.moveTo(face.p0.x, face.p0.y)
+                            quadPath.lineTo(face.p1.x, face.p1.y)
+                            quadPath.lineTo(face.p2.x, face.p2.y)
+                            quadPath.lineTo(face.p3.x, face.p3.y)
+                            quadPath.close()
+                            drawPath(quadPath, face.color)
+                            drawPath(quadPath, face.edgeColor, style = Stroke(width = 0.8f))
                         }
                     }
                 }
+            }
+
+            // Tiny LOD indicator badge in top corner
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = "${lodGridN}×${lodGridN} • ACES",
+                    color = palette.primaryAccent,
+                    fontFamily = MonoFontFamily,
+                    fontSize = 9.5.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
             }
         }
 
@@ -175,7 +423,27 @@ fun Graph3DPanel(
             Text("التكبير (Zoom)", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
             Text("النطاق [-${rangeVal.roundToInt()}..${rangeVal.roundToInt()}]", color = palette.primaryAccent, fontFamily = MonoFontFamily, fontSize = 11.sp)
         }
-        LiquidGlassSlider(value = zoom, onValueChange = { zoom = it }, valueRange = 0.5f..1.8f)
+        LiquidGlassSlider(
+            value = zoom,
+            onValueChange = {
+                isInteracting = true
+                zoom = it
+            },
+            onValueChangeFinished = { isInteracting = false },
+            valueRange = 0.55f..2.2f
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("نطاق الرسم (x, y)", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+            Text("±${rangeVal.roundToInt()}", color = palette.secondaryAccent, fontFamily = MonoFontFamily, fontSize = 11.sp)
+        }
+        LiquidGlassSlider(
+            value = rangeVal,
+            onValueChange = { rangeVal = it },
+            valueRange = 2f..10f,
+            steps = 7
+        )
 
         Spacer(modifier = Modifier.height(6.dp))
         GlowingGradientButton(
@@ -332,9 +600,26 @@ fun OdeSolverPanel(
         }
 
         Spacer(modifier = Modifier.height(12.dp))
+        val liveOdeValidationError = remember(expr, x0Str, y0Str, dy0Str, xEndStr, stepsStr, order) {
+            when {
+                expr.isBlank() -> "أدخل معادلة التفاضل أولاً"
+                x0Str.toDoubleOrNull() == null -> "قيمة x₀ غير صالحة"
+                y0Str.toDoubleOrNull() == null -> "قيمة y₀ غير صالحة"
+                order == 2 && dy0Str.toDoubleOrNull() == null -> "قيمة y'₀ غير صالحة"
+                xEndStr.toDoubleOrNull() == null -> "قيمة x النهاية غير صالحة"
+                xEndStr.toDoubleOrNull() == x0Str.toDoubleOrNull() -> "يجب أن تختلف x النهاية عن x₀"
+                stepsStr.toIntOrNull()?.let { it < 4 || it > 500 } != false -> "عدد الخطوات يجب أن يكون بين 4 و 500"
+                else -> null
+            }
+        }
+        liveOdeValidationError?.let { hint ->
+            Text(hint, color = KeyDangerText.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
+            Spacer(modifier = Modifier.height(6.dp))
+        }
         GlowingGradientButton(
             text = "حل المعادلة التفاضلية (RK4)",
             icon = Icons.Filled.Timeline,
+            enabled = liveOdeValidationError == null,
             modifier = Modifier.fillMaxWidth(),
             onClick = {
                 val x0 = x0Str.toDoubleOrNull()
@@ -452,10 +737,16 @@ fun FormulasPanel(
     }
     var solvedOutput by remember(activeFormula.id) { mutableStateOf<String?>(null) }
 
-    val filtered = remember(selectedCategory, searchQuery) {
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        delay(140L)
+        debouncedQuery = searchQuery
+    }
+
+    val filtered = remember(selectedCategory, debouncedQuery) {
         FormulaLibrary.formulas.filter { f ->
             (selectedCategory == "الكل" || f.categoryAr == selectedCategory) &&
-                (searchQuery.isBlank() || f.titleAr.contains(searchQuery, ignoreCase = true) || f.equationText.contains(searchQuery, ignoreCase = true))
+                (debouncedQuery.isBlank() || f.titleAr.contains(debouncedQuery, ignoreCase = true) || f.equationText.contains(debouncedQuery, ignoreCase = true))
         }
     }
 
@@ -486,23 +777,50 @@ fun FormulasPanel(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            filtered.forEach { f ->
-                val sel = f.id == activeFormula.id
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sel) palette.secondaryAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
-                    border = BorderStroke(1.dp, if (sel) palette.secondaryAccent else Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.clickable { activeFormula = f }
+        if (filtered.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.04f))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
-                        Text(f.titleAr, color = if (sel) palette.secondaryAccent else TextPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        Text(f.equationText, color = TextSecondary, fontFamily = MonoFontFamily, fontSize = 10.sp)
+                    Icon(Icons.Filled.SearchOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+                    Text("لا يوجد قانون مطابق للبحث", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(onClick = { searchQuery = ""; selectedCategory = "الكل" }) {
+                    Text("عرض الكل", color = palette.primaryAccent, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                filtered.forEach { f ->
+                    val sel = f.id == activeFormula.id
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sel) palette.secondaryAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                        border = BorderStroke(1.dp, if (sel) palette.secondaryAccent else Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { activeFormula = f }
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                            Text(f.titleAr, color = if (sel) palette.secondaryAccent else TextPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            Text(f.equationText, color = TextSecondary, fontFamily = MonoFontFamily, fontSize = 10.sp)
+                        }
                     }
                 }
             }

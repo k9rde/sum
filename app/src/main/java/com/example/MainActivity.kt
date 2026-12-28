@@ -33,6 +33,8 @@ import com.example.service.FloatingCalculatorService
 import com.example.ui.CalculatorViewModel
 import com.example.ui.components.FloatingMiniCalcOverlay
 import com.example.ui.components.LiquidGlassBackground
+import com.example.ui.components.LiquidGlassToastHost
+import com.example.ui.components.OnboardingModal
 import com.example.ui.components.UpdateMetadata
 import com.example.ui.components.UpdateModal
 import com.example.ui.components.checkHasNewerUpdateSilent
@@ -59,6 +61,10 @@ class MainActivity : ComponentActivity() {
                 val decimalPlaces by vm.decimalPlaces.collectAsState()
                 val showFloatingMiniCalc by vm.showFloatingMiniCalc.collectAsState()
                 val autoUpdateCheck by vm.autoUpdateCheck.collectAsState()
+                val onboardingCompleted by vm.onboardingCompleted.collectAsState()
+                val showOnboardingPreview by vm.showOnboardingPreview.collectAsState()
+                val toastMessage by vm.toastMessage.collectAsState()
+                val showingOnboarding = !onboardingCompleted || showOnboardingPreview
                 var pendingOverlayLaunch by remember { mutableStateOf(false) }
                 var startupUpdateMeta by remember { mutableStateOf<UpdateMetadata?>(null) }
                 var dismissedStartupUpdate by remember { mutableStateOf(false) }
@@ -148,15 +154,24 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            startupUpdateMeta?.let { meta ->
-                                UpdateModal(
-                                    initialMetadata = meta,
-                                    onDismiss = {
-                                        startupUpdateMeta = null
-                                        dismissedStartupUpdate = true
-                                    }
-                                )
+                            if (showingOnboarding) {
+                                OnboardingModal(onDismiss = { vm.completeOnboarding() })
+                            } else {
+                                startupUpdateMeta?.let { meta ->
+                                    UpdateModal(
+                                        initialMetadata = meta,
+                                        onDismiss = {
+                                            startupUpdateMeta = null
+                                            dismissedStartupUpdate = true
+                                        }
+                                    )
+                                }
                             }
+
+                            LiquidGlassToastHost(
+                                message = toastMessage,
+                                onDismiss = { vm.clearToast() }
+                            )
                         }
                     }
                 }
